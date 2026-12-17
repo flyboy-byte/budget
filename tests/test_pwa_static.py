@@ -34,3 +34,10 @@ def test_icons_served():
         resp = client.get(f"/static/icons/{name}")
         assert resp.status_code == 200
         assert resp.headers["content-type"] == "image/png"
+
+
+def test_health_is_unauthenticated_and_minimal():
+    client = TestClient(app)
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok"}

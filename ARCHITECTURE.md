@@ -370,58 +370,55 @@ applicable), and active sessions.
 
 ## Deployment
 
-Runs on a VPS shared with other apps (nginx + systemd `--user` services, one Python
-process per app, no Docker).
+Runs on a VPS shared with other apps (nginx + systemd services, one Python process per
+app, no Docker). The app runs as a dedicated unprivileged `budget` user, not a login account.
 
 - **Domain**: `budget.flyboybyte.com`.
-- **Process**: `budget.service`, a systemd `--user` unit (`~/.config/systemd/user/
-  budget.service`), `Restart=always`, `enabled` (survives reboot):
-  ```ini
-  [Unit]
-  Description=Budget cash-commitment tracker
-  After=network.target
-
-  [Service]
-  Type=simple
-  WorkingDirectory=/home/ubuntu/budget
-  ExecStart=/home/ubuntu/budget/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 5758
-  Restart=always
-  RestartSec=5
-  EnvironmentFile=/home/ubuntu/.config/budget/secrets.env
-
-  [Install]
-  WantedBy=default.target
-  ```
+- **Layout**: git clone in `~/budget` (source only); runtime copy in `/opt/budget` (`app/`,
+  `scripts/`, `migrations/`, `.venv/`; read-only to the service); mutable state in
+  `/var/lib/budget` (`data/` and `logs/`, symlinked into `/opt/budget`); secrets in
+  `/etc/budget/env`.
+- **Process**: system unit `budget.service`, `User=budget`, sandboxed (read-only filesystem
+  except `/var/lib/budget`, no home, no capabilities), `Restart=always`, `EnvironmentFile=
+  /etc/budget/env`. ExecStart is `python -m uvicorn app.main:app --host 127.0.0.1 --port 5758`.
+  Restart with `sudo systemctl restart budget`; web logs are in the journal.
 - **Reverse proxy / TLS**: nginx vhost, `proxy_pass` to `127.0.0.1:5758`, TLS via
   Certbot (auto-renews). `/login` is rate-limited at the nginx layer as defense-in-depth
-  alongside `app/ratelimit.py`.
-- **Deploy flow**: `./deploy.sh` (repo root) — runs local tests, pushes to GitHub, SSHes
-  in to `git pull`, syncs deps, runs migrations, restarts `budget.service`. Requires a
-  local `.env` with `VPS_HOST=user@host` (gitignored).
-- **Secrets**: `~/.config/budget/secrets.env` on the VPS, mode 600, outside the git
-  working directory. Holds `BANK_SYNC_ENCRYPTION_KEY`, `TOTP_ENCRYPTION_KEY`,
-  `BUDGET_RESEND_API_KEY`, `PUSH_VAPID_PUBLIC_KEY`/`PUSH_VAPID_PRIVATE_KEY`,
-  `PUSH_VAPID_CLAIMS_EMAIL`. Wired in via `EnvironmentFile=` — a missing file fails the
-  service to start loudly. **Losing an encryption key makes everything stored under it
+  alongside `app/ratelimit.py`. Both limit on the address nginx saw: the app uses
+  `request.client.host` (resolved by uvicorn), never the raw `X-Forwarded-For` header.
+- **Access-request form**: off unless `BUDGET_REQUEST_ACCESS_ENABLED=1` (also needs
+  `BUDGET_REQUEST_ACCESS_TO_EMAIL`).
+- **Deploy flow**: `./deploy.sh` (repo root) — runs local tests, pushes to GitHub, then on
+  the VPS pulls, rsyncs code into `/opt/budget`, syncs deps, runs migrations as the `budget`
+  user via a sandboxed `systemd-run`, and restarts the unit. It starts a JSON backup first,
+  and needs passwordless sudo on the VPS. Requires a local `.env` with
+  `VPS_HOST=user@host` (gitignored).
+- **Secrets**: `/etc/budget/env` (root:budget, mode 640). Holds `BANK_SYNC_ENCRYPTION_KEY`,
+  `TOTP_ENCRYPTION_KEY`, `BUDGET_RESEND_API_KEY`, `PUSH_VAPID_PUBLIC_KEY`/
+  `PUSH_VAPID_PRIVATE_KEY`, `PUSH_VAPID_CLAIMS_EMAIL`. A missing file fails the service to
+  start loudly. **Losing an encryption key makes everything stored under it
   unrecoverable** (Fernet has no key-recovery path) — back both up outside the VPS.
-- **Cron** (all entries invoke `.venv/bin/python -m scripts.<name>`, `cd ~/budget` first,
-  logs to `~/budget/logs/<name>.log`). **Cron runs `/bin/sh`, which is `dash` on this
-  VPS, not bash** — any secrets-loading line in a crontab entry must use the POSIX `.`
-  command, never bash's `source`; verify any change to these lines via
-  `sh -c '<exact crontab line>'`, never an interactive shell.
-  ```cron
-  55 23 * * * cd ~/budget && .venv/bin/python -m scripts.snapshot >> ~/budget/logs/snapshot.log 2>&1
-  15 0  * * * cd ~/budget && .venv/bin/python -m scripts.backup --keep 30 >> ~/budget/logs/backup.log 2>&1
-  0 6  * * * cd ~/budget && set -a && . ~/.config/budget/secrets.env && set +a && .venv/bin/python -m scripts.bank_sync >> ~/budget/logs/bank_sync.log 2>&1
-  0 7  * * * cd ~/budget && set -a && . ~/.config/budget/secrets.env && set +a && .venv/bin/python -m scripts.digest >> ~/budget/logs/digest.log 2>&1
-  ```
-  The 7am `digest` run also fires the bill-due and low-safe-to-spend pushes
+- **Scheduled jobs**: four systemd timers (UTC) run as `budget` in `/opt/budget`, each
+  invoking `python -m scripts.<name>`; `Persistent=false`, matching the old cron's
+  no-catch-up behavior. Only `bank_sync` and `digest` load the secrets file.
+  | Timer | Schedule | Command |
+  | --- | --- | --- |
+  | `budget-snapshot` | daily 23:55 | `scripts.snapshot` |
+  | `budget-backup` | daily 00:15 | `scripts.backup --keep 30` |
+  | `budget-bank-sync` | daily 06:00 | `scripts.bank_sync` |
+  | `budget-digest` | daily 07:00 | `scripts.digest` |
+
+  Don't start `budget-bank-sync` or `budget-digest` casually: they hit the bank API / send
+  email. The 7am `digest` run also fires the bill-due and low-safe-to-spend pushes
   (`scripts/digest.py::send_pushes_for_user`), independent of whether the digest email
   itself sends.
-- **Backups**: `scripts/backup.py`/`scripts/snapshot.py`, cron-friendly (no-arg = all
-  active users, `--user <username>` = one). Land in `data/backups/` (gitignored),
-  `--keep 30` prunes to the 30 most recent per user. Off-box copying is still on the
-  operator — the cron job protects against same-disk corruption/deletion, not VPS loss.
+- **Admin scripts** (`add_user`, `set_admin`, `reset_password`, `reset_totp`) need the db
+  and keys, so run them in the same sandbox: `sudo systemd-run --pty --wait -p User=budget
+  ... python -m scripts.<name>` (see `deploy.sh` for the property list).
+- **Backups**: `scripts/backup.py`/`scripts/snapshot.py` (no-arg = all active users,
+  `--user <username>` = one). Land in `/var/lib/budget/data/backups/`, `--keep 30` prunes
+  to the 30 most recent per user. Off-box copying is still on the operator — the timer
+  protects against same-disk corruption/deletion, not VPS loss.
 
 ### Operational security notes
 

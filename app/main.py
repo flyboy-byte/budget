@@ -1,11 +1,12 @@
 import sqlite3
 
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import HTTPException
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import BASE_DIR, SECURE_COOKIES
+from app.deps import get_db
 from app.routers import (
     accounts,
     auth,
@@ -41,6 +42,16 @@ def service_worker():
     # a service worker can only control pages at or below the directory it's
     # served from, and everything under /static/ is assets, never an actual page.
     return FileResponse(BASE_DIR / "app" / "static" / "sw.js", media_type="text/javascript")
+
+
+@app.get("/health")
+def health(db: sqlite3.Connection = Depends(get_db)):
+    """Unauthenticated liveness probe: proves the process is up and the DB is readable,
+    and returns nothing else (no counts, no versions)."""
+    db.execute("SELECT 1").fetchone()
+    return {"status": "ok"}
+
+
 app.include_router(auth.router)
 app.include_router(dashboard.router)
 app.include_router(accounts.router)

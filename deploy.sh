@@ -24,27 +24,44 @@ git push origin master
 echo ""
 echo "=== Deploying to $VPS ==="
 
+# Production layout: code is rsynced from the ~/budget git clone into /opt/budget (read-only to the
+# service); state lives in /var/lib/budget and secrets in /etc/budget/env. The service runs as the
+# unprivileged `budget` user, so the steps below need passwordless sudo on the VPS.
 ssh "$VPS" bash <<'REMOTE'
 set -euo pipefail
-cd ~/budget
+
+sudo -n true 2>/dev/null || { echo "sudo needs a password on the VPS -- stopping before any change."; exit 1; }
 
 echo "--- git pull ---"
-git pull
-
-echo "--- venv sync ---"
-.venv/bin/pip install -q -r requirements.txt
+cd ~/budget && git pull
 
 echo "--- syntax check ---"
-.venv/bin/python -m compileall -q app/ scripts/
+python3 -m compileall -q app/ scripts/
 
-echo "--- migrations ---"
-.venv/bin/python -m migrations.runner
+echo "--- backup before migrating ---"
+sudo systemctl start budget-backup.service
+
+echo "--- sync code to /opt/budget ---"
+sudo rsync -a --delete --exclude __pycache__ ~/budget/app ~/budget/scripts ~/budget/migrations /opt/budget/
+sudo cp ~/budget/requirements.txt /opt/budget/requirements.txt
+sudo chown -R ubuntu:budget /opt/budget
+sudo chmod -R u=rwX,g=rX,o= /opt/budget
+
+echo "--- venv sync ---"
+/opt/budget/.venv/bin/pip install -q -r /opt/budget/requirements.txt
+
+echo "--- migrations (as the budget user, same sandbox as the service) ---"
+sudo systemd-run --pipe --wait --quiet -p User=budget -p WorkingDirectory=/opt/budget \
+  -p EnvironmentFile=/etc/budget/env -p Environment=HOME=/var/lib/budget -p Environment=PYTHONDONTWRITEBYTECODE=1 \
+  -p ProtectSystem=strict -p ProtectHome=yes -p ReadWritePaths=/var/lib/budget -p PrivateTmp=yes -p NoNewPrivileges=yes \
+  /opt/budget/.venv/bin/python -m migrations.runner </dev/null  # else it could eat the rest of this script
 
 echo "--- restarting service ---"
-systemctl --user restart budget.service
-
-echo "--- status ---"
-systemctl --user status budget.service --no-pager -l | head -6
+sudo systemctl restart budget
+sleep 3
+systemctl is-active budget
+curl -fsS -o /dev/null -w "GET /health -> %{http_code}\n" http://127.0.0.1:5758/health
+echo "remote steps finished"
 REMOTE
 
 echo ""

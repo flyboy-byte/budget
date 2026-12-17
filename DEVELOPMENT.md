@@ -76,7 +76,7 @@ what's applied via the `schema_migrations` table and only runs what's new:
 .venv/bin/python -m migrations.runner /path/to.db   # or an explicit path
 ```
 
-## Cron jobs (installed on the VPS — see `ARCHITECTURE.md`'s Deployment section)
+## Scheduled jobs (systemd timers on the VPS — see `ARCHITECTURE.md`'s Deployment section)
 
 ```bash
 .venv/bin/python -m scripts.snapshot                 # capture today's snapshot, all active users
@@ -87,7 +87,7 @@ what's applied via the `schema_migrations` table and only runs what's new:
 ```
 
 Backups land in `data/backups/` (gitignored). See `ARCHITECTURE.md`'s "Deployment" section
-for a concrete crontab example.
+for the production timer schedule.
 
 ## Ideas / outside-AI feedback loop
 
