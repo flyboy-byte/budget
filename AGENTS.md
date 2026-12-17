@@ -41,7 +41,7 @@ Feature-complete against the original build plan and **live in production** at
 shipped when, and what broke along the way) — check it for context, but never treat it
 as current-state truth; `ARCHITECTURE.md` wins if the two ever disagree.
 `./deploy.sh` runs tests, pushes to GitHub, and redeploys to the VPS in one step; see
-`ARCHITECTURE.md`'s "Deployment" section for the VPS setup. It is outward-facing (pushes and restarts production): never run it unless asked. The production layout moved to a sandboxed `budget` user on 2026-10-17, and the rewritten script is **untested** against it.
+`ARCHITECTURE.md`'s "Deployment" section for the VPS setup. It is outward-facing (pushes and restarts production): never run it unless asked. The production layout moved to a sandboxed `budget` user on 2026-10-17; the script was first run against it successfully on 2026-12-16.
 
 ## What this app is
 

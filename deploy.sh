@@ -48,7 +48,8 @@ sudo chown -R ubuntu:budget /opt/budget
 sudo chmod -R u=rwX,g=rX,o= /opt/budget
 
 echo "--- venv sync ---"
-/opt/budget/.venv/bin/pip install -q -r /opt/budget/requirements.txt
+# python -m pip: the bin/pip launcher still points at the old ~/budget venv
+/opt/budget/.venv/bin/python -m pip install -q --disable-pip-version-check -r /opt/budget/requirements.txt </dev/null
 
 echo "--- migrations (as the budget user, same sandbox as the service) ---"
 sudo systemd-run --pipe --wait --quiet -p User=budget -p WorkingDirectory=/opt/budget \
