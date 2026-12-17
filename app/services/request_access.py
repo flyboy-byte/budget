@@ -9,6 +9,9 @@ anyone who read the three IDs out of login.html's source could send arbitrary em
 through that account from anywhere, with no rate limit at all. Routing through the
 app's own backend closes this for real: no client-visible keys, and the same
 IP-based rate limiter every other unauthenticated route already uses.
+
+Off unless BUDGET_REQUEST_ACCESS_ENABLED=1. Spam filtering and the limits live in the
+route (app/routers/auth.py).
 """
 import httpx
 

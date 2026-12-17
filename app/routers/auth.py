@@ -1,9 +1,10 @@
+import re
 import sqlite3
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from app import crypto, ratelimit
+from app import config, crypto, ratelimit
 from app.config import SECURE_COOKIES
 from app.deps import get_db, verify_csrf_token
 from app.security import (
@@ -25,15 +26,25 @@ LOGIN_WINDOW_SECONDS = 300
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    """The address nginx actually saw. Uvicorn resolves this from X-Forwarded-For, only
+    when the peer is the local proxy, skipping anything the caller put there. Never read
+    the header directly: nginx appends to it, so its first entry is caller-controlled and
+    would let anyone dodge the rate limits with a new fake address per request."""
     return request.client.host if request.client else "unknown"
+
+
+def _render_login(request: Request, *, status_code: int = 200, **context):
+    return templates.TemplateResponse(
+        request,
+        "login.html",
+        {"error": None, "request_access_enabled": config.REQUEST_ACCESS_ENABLED, **context},
+        status_code=status_code,
+    )
 
 
 @router.get("/login")
 def login_form(request: Request):
-    return templates.TemplateResponse(request, "login.html", {"error": None})
+    return _render_login(request)
 
 
 @router.post("/login")
@@ -46,11 +57,8 @@ def login_submit(
 ):
     ip = _client_ip(request)
     if ratelimit.is_limited(f"login:{ip}", max_attempts=LOGIN_MAX_ATTEMPTS, window_seconds=LOGIN_WINDOW_SECONDS):
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": "Too many login attempts. Try again in a few minutes."},
-            status_code=429,
+        return _render_login(
+            request, error="Too many login attempts. Try again in a few minutes.", status_code=429
         )
 
     user = db.execute(
@@ -101,9 +109,7 @@ def login_submit(
 
     if not success:
         ratelimit.record_failure(f"login:{ip}")
-        return templates.TemplateResponse(
-            request, "login.html", {"error": "Invalid username or password"}, status_code=401
-        )
+        return _render_login(request, error="Invalid username or password", status_code=401)
 
     ratelimit.reset(f"login:{ip}")
     session_id, _csrf_secret = create_session(db, user["id"], request.headers.get("user-agent"))
@@ -123,6 +129,30 @@ def login_submit(
 
 REQUEST_ACCESS_MAX_ATTEMPTS = 5
 REQUEST_ACCESS_WINDOW_SECONDS = 3600
+# Across all callers, so a botnet can't flood the inbox or burn the Resend quota the
+# daily digest also depends on.
+REQUEST_ACCESS_DAILY_CAP = 10
+REQUEST_ACCESS_DAY_SECONDS = 86400
+REQUEST_ACCESS_GLOBAL_KEY = "request-access-global"
+
+NAME_MAX_LENGTH = 80
+EMAIL_MAX_LENGTH = 254
+MESSAGE_MAX_LENGTH = 1000
+
+_EMAIL_RE = re.compile(r"[^@\s<>\"',;:]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
+_NAME_REJECT_RE = re.compile(r"[<>\x00-\x1f\x7f]|://|www\.", re.IGNORECASE)
+
+
+def _request_access_problem(name: str, email: str, message: str) -> str | None:
+    if not name or not email:
+        return "Name and email are both required."
+    if len(name) > NAME_MAX_LENGTH or len(email) > EMAIL_MAX_LENGTH or len(message) > MESSAGE_MAX_LENGTH:
+        return "That's too long. Please shorten it."
+    if _NAME_REJECT_RE.search(name):
+        return "Please enter just your name, without links."
+    if not _EMAIL_RE.fullmatch(email):
+        return "Please enter a valid email address."
+    return None
 
 
 @router.post("/login/request-access")
@@ -131,44 +161,53 @@ def request_access_submit(
     name: str = Form(""),
     email: str = Form(""),
     message: str = Form(""),
+    website: str = Form(""),
 ):
     """No session exists yet at this point (same reasoning as /login itself), so this
-    is CSRF-exempt and rate-limited by IP instead -- see request_access.py for why
-    this replaced a client-side EmailJS call entirely rather than just adding a
-    server-side proxy in front of it."""
-    ip = _client_ip(request)
+    is CSRF-exempt and rate-limited instead, per IP and in total -- see
+    request_access.py for why this replaced a client-side EmailJS call entirely
+    rather than just adding a server-side proxy in front of it."""
+    if not config.REQUEST_ACCESS_ENABLED:
+        raise HTTPException(status_code=404)
+
+    ip_key = f"request-access:{_client_ip(request)}"
     if ratelimit.is_limited(
-        f"request-access:{ip}", max_attempts=REQUEST_ACCESS_MAX_ATTEMPTS, window_seconds=REQUEST_ACCESS_WINDOW_SECONDS
+        ip_key, max_attempts=REQUEST_ACCESS_MAX_ATTEMPTS, window_seconds=REQUEST_ACCESS_WINDOW_SECONDS
     ):
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": None, "request_access_error": "Too many requests. Try again later."},
-            status_code=429,
+        return _render_login(
+            request, request_access_error="Too many requests. Try again later.", status_code=429
         )
+    ratelimit.record_failure(ip_key)
 
-    if not name.strip() or not email.strip():
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": None, "request_access_error": "Name and email are both required."},
-            status_code=400,
+    # `website` is a hidden field no person sees. Report success so a bot learns nothing.
+    if website:
+        return _render_login(request, request_access_success=True)
+
+    name, email, message = name.strip(), email.strip(), message.strip()
+    problem = _request_access_problem(name, email, message)
+    if problem:
+        return _render_login(request, request_access_error=problem, status_code=400)
+
+    if ratelimit.is_limited(
+        REQUEST_ACCESS_GLOBAL_KEY,
+        max_attempts=REQUEST_ACCESS_DAILY_CAP,
+        window_seconds=REQUEST_ACCESS_DAY_SECONDS,
+    ):
+        return _render_login(
+            request, request_access_error="Too many requests. Try again later.", status_code=429
         )
+    ratelimit.record_failure(REQUEST_ACCESS_GLOBAL_KEY)
 
-    ratelimit.record_failure(f"request-access:{ip}")
     try:
-        request_access_service.send_request_access_notification(name.strip(), email.strip(), message.strip())
+        request_access_service.send_request_access_notification(name, email, message)
     except request_access_service.RequestAccessError:
-        return templates.TemplateResponse(
+        return _render_login(
             request,
-            "login.html",
-            {"error": None, "request_access_error": "Couldn't send the request. Try again later."},
+            request_access_error="Couldn't send the request. Try again later.",
             status_code=502,
         )
 
-    return templates.TemplateResponse(
-        request, "login.html", {"error": None, "request_access_success": True}
-    )
+    return _render_login(request, request_access_success=True)
 
 
 @router.post("/logout", dependencies=[Depends(verify_csrf_token)])

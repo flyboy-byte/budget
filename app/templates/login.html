@@ -21,6 +21,7 @@
       <button class="btn btn--block" type="submit">Log in</button>
     </form>
 
+    {% if request_access_enabled %}
     <p class="mt-4 text-center">
       <button type="button" class="btn-link" id="request-access-toggle">Need an account? Email admin to add one</button>
     </p>
@@ -31,20 +32,26 @@
       {% if request_access_success %}<div class="alert alert--success">Request sent — the admin will follow up.</div>{% endif %}
       <div class="field">
         <label for="ra-name">Your name</label>
-        <input type="text" id="ra-name" name="name" required>
+        <input type="text" id="ra-name" name="name" maxlength="80" required>
       </div>
       <div class="field">
         <label for="ra-email">Your email</label>
-        <input type="email" id="ra-email" name="email" required>
+        <input type="email" id="ra-email" name="email" maxlength="254" required>
       </div>
       <div class="field">
         <label for="ra-message">Message (optional)</label>
-        <textarea id="ra-message" name="message" rows="3" placeholder="Why you'd like access"></textarea>
+        <textarea id="ra-message" name="message" rows="3" maxlength="1000" placeholder="Why you'd like access"></textarea>
+      </div>
+      <div style="display:none" aria-hidden="true">
+        <label for="ra-website">Leave this empty</label>
+        <input type="text" id="ra-website" name="website" tabindex="-1" autocomplete="off">
       </div>
       <button class="btn btn--block" type="submit">Send request</button>
     </form>
+    {% endif %}
   </div>
 </div>
+{% if request_access_enabled %}
 <script>
   (function () {
     var toggle = document.getElementById("request-access-toggle");
@@ -55,4 +62,5 @@
     });
   })();
 </script>
+{% endif %}
 {% endblock %}

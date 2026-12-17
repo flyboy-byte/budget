@@ -18,3 +18,7 @@ DIGEST_FROM_EMAIL = os.environ.get("BUDGET_DIGEST_FROM_EMAIL", "onboarding@resen
 # Where the /login "request access" form's notification is delivered. Read lazily by
 # app.services.request_access, same reasoning as the digest key above.
 REQUEST_ACCESS_TO_EMAIL = os.environ.get("BUDGET_REQUEST_ACCESS_TO_EMAIL")
+
+# The form is a public, unauthenticated way to make this app send email, so it is off
+# unless explicitly turned on: no form on /login, and the route returns 404.
+REQUEST_ACCESS_ENABLED = os.environ.get("BUDGET_REQUEST_ACCESS_ENABLED", "0") == "1"

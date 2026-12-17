@@ -25,6 +25,7 @@ def client(db, user_id, monkeypatch):
     # subsequent requests, breaking session persistence across the test's requests.
     monkeypatch.setattr(auth_module, "SECURE_COOKIES", False)
     monkeypatch.setattr(main_module, "SECURE_COOKIES", False)
+    monkeypatch.setattr(auth_module.config, "REQUEST_ACCESS_ENABLED", True)
     monkeypatch.setenv("TOTP_ENCRYPTION_KEY", Fernet.generate_key().decode())
 
     def override_get_db():
@@ -159,6 +160,81 @@ def test_request_access_rate_limited_after_repeated_attempts(client, monkeypatch
     response = client.post("/login/request-access", data={"name": "Alice", "email": "alice@example.com"})
     assert response.status_code == 429
     assert "Too many requests" in response.text
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        auth_module.request_access_service, "send_request_access_notification", lambda *a: calls.append(a)
+    )
+    return calls
+
+
+def test_request_access_disabled_hides_form_and_returns_404(client, sent, monkeypatch):
+    monkeypatch.setattr(auth_module.config, "REQUEST_ACCESS_ENABLED", False)
+    page = client.get("/login")
+    assert page.status_code == 200
+    assert "request-access" not in page.text
+    response = client.post("/login/request-access", data={"name": "Alice", "email": "alice@example.com"})
+    assert response.status_code == 404
+    assert sent == []
+
+
+def test_request_access_honeypot_looks_successful_but_sends_nothing(client, sent):
+    response = client.post(
+        "/login/request-access",
+        data={"name": "Alice", "email": "alice@example.com", "website": "https://spam.example"},
+    )
+    assert response.status_code == 200
+    assert "Request sent" in response.text
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"name": '* * * <a href="https://spam.example/">SCAM</a>', "email": "a@example.com"},
+        {"name": "* * * SCAM 24/7: https://spam.example/ * * *", "email": "a@example.com"},
+        {"name": "www.spam.example", "email": "a@example.com"},
+        {"name": "Alice\nEmail: forged@example.com", "email": "a@example.com"},
+        {"name": "Alice", "email": "not-an-email"},
+        {"name": "Alice", "email": "a@example.com\nhttps://spam.example"},
+        {"name": "N" * 81, "email": "a@example.com"},
+        {"name": "Alice", "email": "a@example.com", "message": "m" * 1001},
+    ],
+)
+def test_request_access_rejects_spam_and_bad_input(client, sent, data):
+    assert client.post("/login/request-access", data=data).status_code == 400
+    assert sent == []
+
+
+def test_request_access_daily_cap_applies_across_ips(db, client, sent):
+    codes = [
+        TestClient(app, client=(f"10.0.0.{i}", 1))
+        .post("/login/request-access", data={"name": "Alice", "email": "alice@example.com"})
+        .status_code
+        for i in range(auth_module.REQUEST_ACCESS_DAILY_CAP + 1)
+    ]
+    assert codes == [200] * auth_module.REQUEST_ACCESS_DAILY_CAP + [429]
+    assert len(sent) == auth_module.REQUEST_ACCESS_DAILY_CAP
+
+
+def test_spoofed_forwarded_for_does_not_dodge_rate_limits(client, sent):
+    for path, data, limit in [
+        (
+            "/login/request-access",
+            {"name": "Alice", "email": "alice@example.com"},
+            auth_module.REQUEST_ACCESS_MAX_ATTEMPTS,
+        ),
+        ("/login", {"username": "alice", "password": "wrong"}, auth_module.LOGIN_MAX_ATTEMPTS),
+    ]:
+        codes = [
+            client.post(path, data=data, headers={"X-Forwarded-For": f"1.1.1.{i}"}).status_code
+            for i in range(limit + 1)
+        ]
+        assert 429 not in codes[:-1]
+        assert codes[-1] == 429
 
 
 def test_login_locks_out_after_repeated_failures(client):
