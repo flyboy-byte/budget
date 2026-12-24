@@ -63,12 +63,8 @@ def test_sync_stages_only_mapped_links(db, user_id, monkeypatch):
     assert staging == []
 
 
-def test_sync_uses_available_balance_for_account_link_when_enabled(db, user_id, monkeypatch):
-    from app.repositories import settings as settings_repo
-
+def test_sync_uses_lower_available_balance_for_cash(db, user_id, monkeypatch):
     monkeypatch.setenv("BANK_SYNC_ENCRYPTION_KEY", _TEST_KEY)
-    settings_repo.upsert(db, user_id, "bank_sync_use_available_balance", "1")
-    db.commit()
 
     connection_id = _make_connection(db, user_id)
     account_id = accounts_repo.create_account(db, user_id, "Checking", "checking", 1000)

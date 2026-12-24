@@ -3,6 +3,7 @@
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page page--narrow">
+  <a class="page-back" href="/accounts">Accounts</a>
   <h1>{{ "Edit" if account else "New" }} Account</h1>
   <div class="card">
     {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}

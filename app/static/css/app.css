@@ -8,40 +8,37 @@
    shouting over it -- and never flood a large area, only a line, a mark, or
    one bar segment. */
 :root {
-  --bg: #161826;
-  --bg-elevated: #232532;
-  --border: #2f313e;
-  --text: #e9e9ed;
-  --text-muted: #9fa0a7;
-  --text-faint: #75768a;
-  --accent: #9184d9;
-  --accent-hover: #a89ee3;
-  --accent-soft: #363650;
+  --bg: #0c0e16;
+  --bg-elevated: #161925;
+  --bg-raised: #1d2130;
+  --border: #2c3142;
+  --text: #f3f4f8;
+  --text-muted: #a7abba;
+  --text-faint: #7c8092;
+  --accent: #9b8ee0;
+  --accent-hover: #b3a8ea;
+  --accent-soft: #2a2c44;
   --good: #5fae8c;
-  --good-soft: #2e3e42;
-  --bad: #cf7f77;
-  --bad-soft: #42353e;
-  --warn: #c2975c;
-  --warn-soft: #40372e;
+  --good-soft: #1e3330;
+  --bad: #d48980;
+  --bad-soft: #3a2a30;
+  --warn: #c9a066;
+  --warn-soft: #3a3226;
 
-  /* Collapsed from a 6/10/14px trio to one radius everywhere. */
-  --radius-sm: 8px;
-  --radius: 8px;
-  --radius-lg: 8px;
-  /* Elevation on a dark ground is an edge plus ambient darkness, not a big soft
-     blur -- these are deliberately flatter than the old light-mode shadows. */
+  --radius-sm: 10px;
+  --radius: 12px;
+  --radius-lg: 16px;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.45);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.35);
 
-  /* 0.7x density scale -- dense on purpose. */
-  --space-1: 2.8px;
-  --space-2: 5.6px;
-  --space-3: 8.4px;
-  --space-4: 11.2px;
-  --space-5: 16.8px;
-  --space-6: 22.4px;
-  --space-7: 39.2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
 
   color-scheme: dark;
 }
@@ -49,17 +46,21 @@
 /* ===== Reset & base ===== */
 * { box-sizing: border-box; }
 
+html { background: var(--bg); }
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  background: var(--bg);
+  background:
+    radial-gradient(1200px 500px at 10% -10%, rgba(155, 142, 224, 0.08), transparent 55%),
+    var(--bg);
   color: var(--text);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
 h1, h2, h3 { line-height: 1.25; margin: 0 0 var(--space-3); }
-h1 { font-size: 1.5rem; font-weight: 700; }
+h1 { font-size: 1.65rem; font-weight: 700; letter-spacing: -0.03em; }
 h2 { font-size: 1.1rem; font-weight: 600; }
 p { margin: 0 0 var(--space-3); }
 small { color: var(--text-muted); }
@@ -74,27 +75,24 @@ a:hover { text-decoration: underline; }
 
 /* ===== Layout ===== */
 .page {
-  max-width: 40rem;
+  max-width: 42rem;
   margin: 0 auto;
   padding: var(--space-5) var(--space-4) var(--space-7);
 }
-.page--wide { max-width: 56rem; }
+.page--wide { max-width: 64rem; }
 .page--narrow { max-width: 26rem; }
-.page--dashboard { max-width: 72.5rem; }
+.page--dashboard { max-width: 76rem; }
 
-/* Two-column dashboard (design/UI_AUDIT.md A4): main + a max-360px rail above
-   ~860px, one column below so the installed PWA never sees the split. #dashboard-
-   summary is the htmx OOB-swap target for every /today/* quick action -- it has
-   to stay ONE DOM node so a single swap can atomically refresh both the hero and
-   the rail together, so it can't be the grid container itself (that would force
-   its swappable contents into one rectangular cell). `display: contents` makes
-   its two children (.dashboard-main, .dashboard-rail) act as direct items of the
-   *outer* .dashboard-grid instead, so they can sit in separate columns while
-   .dashboard-quick (outside the swap, so mid-typed quick-action forms are never
-   reset by someone else's action) still lines up underneath the hero. */
+/* Two-column dashboard: main + a max-360px rail above ~860px, one column
+   below so a phone never sees the split. #dashboard-summary is the htmx
+   OOB-swap target for every /today/* quick action -- it has to stay ONE DOM
+   node so a single swap can atomically refresh both the hero and the rail
+   together, so it can't be the grid container itself. `display: contents`
+   makes its two children (.dashboard-main, .dashboard-rail) act as direct
+   items of the outer .dashboard-grid instead. */
 .dashboard-grid {
   display: grid;
-  grid-template-columns: 1fr 360px;
+  grid-template-columns: 1fr 340px;
   grid-template-areas: "main rail" "quick rail";
   gap: var(--space-5);
   align-items: start;
@@ -119,17 +117,25 @@ a:hover { text-decoration: underline; }
   margin-bottom: var(--space-5);
   flex-wrap: wrap;
 }
+.page-kicker {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
 
 /* ===== Nav ===== */
 .nav {
-  background: var(--bg-elevated);
+  background: rgba(12, 14, 22, 0.86);
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
   z-index: 10;
+  backdrop-filter: blur(16px);
 }
 .nav__inner {
-  max-width: 56rem;
+  max-width: 76rem;
   margin: 0 auto;
   padding: var(--space-3) var(--space-4);
   display: flex;
@@ -137,16 +143,24 @@ a:hover { text-decoration: underline; }
   align-items: center;
   flex-wrap: wrap;
 }
+.nav__brand {
+  color: var(--text);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  margin-right: var(--space-4);
+  text-decoration: none;
+}
+.nav__brand:hover { text-decoration: none; color: var(--text); }
 .nav__link {
   color: var(--text-muted);
   font-size: 0.875rem;
   font-weight: 500;
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
 }
 .nav__link:hover {
   color: var(--text);
-  background: var(--bg);
+  background: var(--bg-raised);
   text-decoration: none;
 }
 .nav__link--active {
@@ -159,13 +173,14 @@ a:hover { text-decoration: underline; }
   height: 22px;
 }
 .nav__label { line-height: 1; }
+.nav__logout {
+  margin-left: auto;
+}
+.nav__logout .btn { padding: var(--space-1) var(--space-3); }
 
-/* ===== Standalone-mode app shell (installed PWA only -- a normal browser
-   tab is completely unaffected by any of this) ===== */
-@media (display-mode: standalone) {
-  html, body {
-    overscroll-behavior: none;
-  }
+/* Phone chrome: a bottom tab bar in a normal browser tab, not only after
+   the PWA is installed. Desktop keeps the top bar. */
+@media (max-width: 720px) {
   .nav {
     position: fixed;
     top: auto;
@@ -179,7 +194,9 @@ a:hover { text-decoration: underline; }
   .nav__inner {
     justify-content: space-around;
     padding: var(--space-2) var(--space-2);
+    flex-wrap: nowrap;
   }
+  .nav__brand, .nav__logout { display: none; }
   .nav__link {
     display: flex;
     flex-direction: column;
@@ -187,10 +204,18 @@ a:hover { text-decoration: underline; }
     gap: 2px;
     flex: 1;
     padding: var(--space-1) var(--space-1);
+    border-radius: var(--radius-sm);
   }
   .nav__icon { display: block; }
   .nav__label { font-size: 0.6875rem; }
-  body { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  body { padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* ===== Standalone-mode app shell (installed PWA only) ===== */
+@media (display-mode: standalone) {
+  html, body {
+    overscroll-behavior: none;
+  }
 }
 
 /* ===== Cards & sections ===== */
@@ -220,14 +245,13 @@ a:hover { text-decoration: underline; }
   margin: 0 0 var(--space-2);
 }
 
-/* The hero card (dashboard's safe-to-spend figure) used to carry a gradient top
-   bar, a tinted background and a deeper shadow to stand out from routine cards.
-   Per design/UI_AUDIT.md A3 / VISUAL_SPEC.md (no gradient headers, no stacked
-   shadows -- elevation is an edge plus ambient darkness): it's now the same flat
-   card treatment as everything else, letting the composition bar and the number
-   itself do the work of standing out instead of extra chrome. The negative state
-   keeps one quiet cue -- a border color change, nothing louder. */
-.card--hero-negative { border-color: var(--bad); }
+.card--hero {
+  padding: var(--space-6) var(--space-5);
+  background:
+    linear-gradient(180deg, rgba(155, 142, 224, 0.08), transparent 42%),
+    var(--bg-elevated);
+}
+.card--hero-negative { border-color: rgba(212, 137, 128, 0.55); }
 
 .hero-stat__label {
   font-size: 0.8125rem;
@@ -236,10 +260,11 @@ a:hover { text-decoration: underline; }
   font-weight: 500;
 }
 .hero-stat__value {
-  font-size: 3rem;
+  font-size: 3.4rem;
   font-weight: 800;
   margin: 0;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
 }
 .hero-stat__value--negative { color: var(--bad); }
 .hero-stat__value--stale { color: var(--text-faint); }
@@ -247,38 +272,53 @@ a:hover { text-decoration: underline; }
 .dim-first-run { opacity: 0.22; }
 .hero-stat__value--small { font-size: 1.5rem; font-weight: 700; }
 .sparkline { margin: var(--space-3) 0; }
-.sparkline svg { display: block; }
+.sparkline svg { display: block; width: 100%; height: auto; }
 .hero-stat__note {
   font-size: 0.8125rem;
   color: var(--text-muted);
   margin: var(--space-2) 0 0;
 }
-/* Same look as .hero-stat__note, but for an annotation inside a table cell
-   (e.g. the debt-priority table's "why this ranked first" line) -- named for
-   where it's used instead of borrowing a hero-card-specific class (UI_AUDIT A9). */
 .table-note {
   font-size: 0.8125rem;
   color: var(--text-muted);
 }
 
-/* Composition bar (design/UI_AUDIT.md A3): what safe-to-spend is made of, stated
-   once as a bar instead of three times as prose. The three reserved categories
-   get a quiet neutral ramp; --accent is reserved for exactly one segment ("free"
-   when healthy, "covered" when negative) per VISUAL_SPEC's rule that the accent
-   marks a thing, not a category. "Not covered" is a hatched pattern in --bad,
-   not a solid fill -- it's a gap, not a category of spending. */
+.money-stack {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-4) 0 0;
+}
+.money-stack__item {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-3);
+}
+.money-stack__label {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+.money-stack__value {
+  margin: var(--space-1) 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .composition-bar {
   display: flex;
-  height: 10px;
-  border-radius: var(--radius-sm);
+  height: 12px;
+  border-radius: 999px;
   overflow: hidden;
   background: var(--bg);
-  margin: var(--space-3) 0 var(--space-2);
+  margin: var(--space-4) 0 var(--space-2);
 }
 .composition-bar__segment { height: 100%; }
-.composition-bar__segment--bills { background: #3a3d4d; }
-.composition-bar__segment--debts { background: #4a4e63; }
-.composition-bar__segment--purchases { background: #5a5f79; }
+.composition-bar__segment--bills { background: #4a4e63; }
+.composition-bar__segment--debts { background: #5c6180; }
+.composition-bar__segment--purchases { background: #6e7394; }
 .composition-bar__segment--free,
 .composition-bar__segment--covered { background: var(--accent); }
 .composition-bar__segment--uncovered {
@@ -299,18 +339,49 @@ a:hover { text-decoration: underline; }
   color: var(--text-muted);
 }
 
-.card--catchup { border-color: var(--warn); margin-top: var(--space-4); }
-.catchup-heading { font-size: 0.95rem; margin: var(--space-4) 0 var(--space-2); }
-.catchup-due { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: nowrap; }
+.card--catchup { border-color: rgba(201, 160, 102, 0.55); margin-top: var(--space-4); }
+.catchup-heading { font-size: 0.95rem; margin: var(--space-5) 0 var(--space-3); }
+.catchup-due { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .catchup-due input[type="date"] { width: auto; }
-.catchup-terms { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.catchup-terms { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .catchup-terms input[type="number"] { width: 6.5rem; }
 .catchup-terms input[type="date"] { width: auto; }
 .card--catchup .btn-link { white-space: nowrap; }
-.stale-row-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.stale-row-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .stale-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 0.875rem; }
 .stale-row .inline-form { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: 0; }
-.stale-row input[type="number"] { width: 6.5rem; padding: 0.15rem 0.4rem; }
+.stale-row input[type="number"] { width: 6.5rem; padding: 0.35rem 0.5rem; }
+
+.catchup-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.catchup-item__title { margin: 0; font-weight: 650; }
+.catchup-item__meta { margin: var(--space-1) 0 0; color: var(--text-muted); font-size: 0.8125rem; }
+.catchup-item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+.catchup-callout {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--warn-soft);
+  border-radius: var(--radius);
+  margin-top: var(--space-4);
+}
+.catchup-callout p { margin: 0; flex: 1; }
+
 .composition-legend li { display: flex; align-items: center; gap: var(--space-1); }
 .composition-legend__swatch {
   width: 8px;
@@ -319,9 +390,9 @@ a:hover { text-decoration: underline; }
   display: inline-block;
   flex: none;
 }
-.composition-legend__swatch--bills { background: #3a3d4d; }
-.composition-legend__swatch--debts { background: #4a4e63; }
-.composition-legend__swatch--purchases { background: #5a5f79; }
+.composition-legend__swatch--bills { background: #4a4e63; }
+.composition-legend__swatch--debts { background: #5c6180; }
+.composition-legend__swatch--purchases { background: #6e7394; }
 .composition-legend__swatch--free,
 .composition-legend__swatch--covered { background: var(--accent); }
 .composition-legend__swatch--uncovered {
@@ -336,9 +407,9 @@ a:hover { text-decoration: underline; }
   margin-bottom: var(--space-5);
 }
 .section h2 {
-  font-size: 0.9375rem;
+  font-size: 0.8125rem;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.06em;
   color: var(--text-muted);
   margin-bottom: var(--space-2);
 }
@@ -369,7 +440,47 @@ a:hover { text-decoration: underline; }
   font-size: 1.125rem;
   font-weight: 600;
   margin: 0;
+  font-variant-numeric: tabular-nums;
 }
+
+.rail-list, .ledger-list, .position-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.rail-list li, .position-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.rail-list__name, .position-row__name { font-weight: 600; }
+.rail-list__meta, .position-row__meta { color: var(--text-muted); font-size: 0.8125rem; }
+.rail-list__value, .position-row__value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.priority-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.priority-list li {
+  padding: var(--space-3);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.priority-list__top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-weight: 650;
+}
+.onboarding-steps { list-style: none; margin: 0; padding: 0; }
 
 /* ===== Tables ===== */
 .table-wrap {
@@ -396,7 +507,7 @@ tbody td {
   vertical-align: middle;
 }
 tbody tr:last-child td { border-bottom: none; }
-tbody tr:hover { background: var(--bg); }
+tbody tr:hover { background: var(--bg-raised); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 td.actions { text-align: right; white-space: nowrap; }
 
@@ -426,15 +537,16 @@ input[type="text"],
 input[type="password"],
 input[type="number"],
 input[type="date"],
+input[type="email"],
 select,
 textarea {
   width: 100%;
   font: inherit;
   color: var(--text);
-  background: var(--bg-elevated);
+  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  padding: 0.55rem 0.7rem;
 }
 input:focus, select:focus, textarea:focus {
   border-color: var(--accent);
@@ -465,15 +577,15 @@ input[type="radio"] { accent-color: var(--accent); }
   font: inherit;
   font-weight: 600;
   font-size: 0.875rem;
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.85rem;
+  border-radius: 999px;
   border: 1px solid var(--accent);
   cursor: pointer;
   background: transparent;
   color: var(--accent);
 }
-/* Primary buttons are an accent outline, not a fill (design/VISUAL_SPEC.md) --
-   no large area gets flooded with the accent color, only lines and marks. */
+/* Primary buttons stay an accent outline, not a fill -- no large area gets
+   flooded with the accent color, only lines and marks. */
 .btn:hover { background: var(--accent-soft); text-decoration: none; }
 .btn:active { background: var(--accent-soft); border-color: var(--accent-hover); }
 .btn--secondary {
@@ -481,12 +593,12 @@ input[type="radio"] { accent-color: var(--accent); }
   color: var(--text);
   border-color: var(--border);
 }
-.btn--secondary:hover { background: var(--bg); }
+.btn--secondary:hover { background: var(--bg-raised); }
 .btn--danger { background: transparent; color: var(--bad); border-color: transparent; }
 .btn--danger:hover { background: var(--bad-soft); }
 .btn--danger-solid { background: var(--bad); color: var(--bg); border-color: var(--bad); }
 .btn--danger-solid:hover { background: var(--bad); opacity: 0.9; }
-.btn--small { padding: var(--space-1) var(--space-2); font-size: 0.8125rem; }
+.btn--small { padding: 0.3rem 0.7rem; font-size: 0.8125rem; }
 .btn--block { width: 100%; }
 .btn-link {
   background: none;
@@ -536,8 +648,25 @@ input[type="radio"] { accent-color: var(--accent); }
   justify-content: center;
   padding: var(--space-4);
 }
-.login-card { width: 100%; max-width: 22rem; }
+.login-card { width: 100%; max-width: 24rem; }
 .login-card h1 { text-align: center; }
+.login-brand {
+  text-align: center;
+  margin-bottom: var(--space-4);
+}
+.login-brand__name {
+  margin: 0;
+  font-size: 0.8125rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+  font-weight: 700;
+}
+.login-brand__line {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+}
 
 /* ===== Utility ===== */
 .text-muted { color: var(--text-muted); }
@@ -547,6 +676,7 @@ input[type="radio"] { accent-color: var(--accent); }
 .mt-2 { margin-top: var(--space-2); }
 .mt-4 { margin-top: var(--space-4); }
 .mb-2 { margin-bottom: var(--space-2); }
+.mb-3 { margin-bottom: var(--space-3); }
 .mb-4 { margin-bottom: var(--space-4); }
 .text-center { text-align: center; }
 .confirm-link { margin: var(--space-4) 0 0; }
@@ -556,9 +686,6 @@ input[type="radio"] { accent-color: var(--accent); }
   grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
   gap: var(--space-3);
 }
-/* A8: .card's own margin-bottom was stacking with the grid's gap, tripling the
-   vertical gutter versus the horizontal one. Let gap own spacing in this
-   context; .card keeps its margin-bottom for plain (non-grid) stacking. */
 .hub-grid > .card { margin-bottom: 0; }
 .hub-card {
   display: block;
@@ -579,10 +706,17 @@ input[type="radio"] { accent-color: var(--accent); }
 .hub-card__title { font-size: 1.05rem; font-weight: 700; margin: 0 0 var(--space-1); }
 .hub-card__stat { font-size: 0.9375rem; color: var(--text); font-weight: 600; margin: 0 0 var(--space-1); }
 .hub-card__desc { font-size: 0.8125rem; color: var(--text-muted); margin: 0; }
-/* Same look as .hub-card__title, but for a plain form's heading -- e.g. the
-   quick-action cards on /today, which sit in a .card, not a .hub-card link tile
-   (UI_AUDIT A9). */
 .form-title { font-size: 1.05rem; font-weight: 700; margin: 0 0 var(--space-1); }
+.quick-bill {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+.quick-bill:last-child { border-bottom: none; }
+.quick-bill--overdue .quick-bill__name { color: var(--warn); }
 
 .hint-note { font-size: 0.8125rem; color: var(--text-muted); margin-top: calc(-1 * var(--space-3)); margin-bottom: var(--space-4); }
 .csv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -599,9 +733,109 @@ input[type="radio"] { accent-color: var(--accent); }
   align-items: center;
   gap: var(--space-3);
 }
+.review-delta--down { color: var(--good); }
+.review-delta--up { color: var(--warn); }
+.hub-section { margin-top: var(--space-6); }
+.hub-section__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.page-back {
+  display: inline-block;
+  margin: 0 0 var(--space-2);
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+.page-back:hover { color: var(--accent); }
+
+.manage-list, .txn-list, .ledger-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.manage-row, .txn-card, .ledger-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.manage-row--overdue { border-color: rgba(201, 160, 102, 0.55); }
+.manage-row__name, .txn-card__name, .ledger-item__name { font-weight: 650; margin: 0; }
+.manage-row__meta, .txn-card__meta, .ledger-item__meta {
+  margin: var(--space-1) 0 0;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.manage-row__side, .txn-card__side, .ledger-item__side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  flex: none;
+}
+.manage-row__value, .txn-card__value, .ledger-item__value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.manage-row__actions, .txn-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+.manage-row__body, .txn-card__body { min-width: 0; flex: 1; }
+.txn-card { flex-direction: column; }
+.txn-card__top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+}
+.txn-card__forms {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-2);
+  width: 100%;
+}
+.txn-card__forms .inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: 0;
+}
+.txn-card__forms select, .txn-card__forms input[type="text"] { width: auto; min-width: 10rem; flex: 1; }
+.bank-map-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+}
+.bank-map-row:first-child { border-top: none; padding-top: 0; }
+.bank-map-row__name { font-weight: 650; margin: 0; }
+.forecast-delta { font-size: 0.8125rem; font-weight: 600; }
 
 @media (max-width: 40rem) {
-  .hero-stat__value { font-size: 2rem; }
+  .hero-stat__value { font-size: 2.4rem; }
+  .money-stack { grid-template-columns: 1fr; }
+  .catchup-item, .catchup-callout { flex-direction: column; align-items: stretch; }
+  .catchup-item__actions { justify-content: flex-start; }
+  .manage-row, .ledger-item { flex-direction: column; }
+  .manage-row__side, .ledger-item__side { align-items: flex-start; width: 100%; }
+  .manage-row__actions { justify-content: flex-start; }
   thead { display: none; }
   table, tbody, tr, td { display: block; width: 100%; }
   tbody tr {

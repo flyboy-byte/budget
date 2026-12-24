@@ -24,7 +24,11 @@ def list_obligations(
     return templates.TemplateResponse(
         request,
         "obligations/list.html",
-        {"obligations": repo.list_obligations(db, user_id), "csrf_token": csrf_token},
+        {
+            "obligations": repo.list_obligations(db, user_id),
+            "today_iso": date.today().isoformat(),
+            "csrf_token": csrf_token,
+        },
     )
 
 

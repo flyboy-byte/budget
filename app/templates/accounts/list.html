@@ -3,24 +3,17 @@
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page">
+  <a class="page-back" href="/money">Money</a>
   <div class="page-header">
     <h1>Accounts</h1>
     <a class="btn btn--small" href="/accounts/new">+ Add account</a>
   </div>
+  <p class="text-muted mt-0 mb-4">Cash on hand is the sum of these balances. Safe-to-spend starts here.</p>
 
   {% if accounts %}
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>Name</th><th>Type</th><th class="num">Balance</th><th></th>
-        </tr>
-      </thead>
-      <tbody id="accounts-body">
-        {% for account in accounts %}{% include "accounts/_row.html" %}{% endfor %}
-      </tbody>
-    </table>
-  </div>
+  <ul class="manage-list" id="accounts-body">
+    {% for account in accounts %}{% include "accounts/_row.html" %}{% endfor %}
+  </ul>
   {% else %}
   <div class="table-wrap empty-state">No accounts yet.</div>
   {% endif %}

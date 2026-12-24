@@ -3,11 +3,11 @@ destinations (Money / Activity / More instead of a flat list of every table).
 Pure navigation — every entity screen underneath is untouched, same routes/tests.
 """
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request
 
-from app.deps import get_current_user_id, get_db
+from app.deps import get_csrf_token, get_current_user_id, get_db
 from app.repositories import accounts as accounts_repo
 from app.repositories import bank_sync as bank_sync_repo
 from app.repositories import committed_purchases as purchases_repo
@@ -39,26 +39,50 @@ def _is_stale_row(row: sqlite3.Row, threshold: timedelta = STALE_THRESHOLD) -> b
     return datetime.now(timezone.utc) - updated_at > threshold
 
 
+def _account_is_stale(row: sqlite3.Row, bank_dates: dict[int, int]) -> bool:
+    bank_ts = bank_dates.get(row["id"])
+    if bank_ts:
+        try:
+            as_of = datetime.fromtimestamp(int(bank_ts), tz=timezone.utc)
+        except (OverflowError, OSError, ValueError, TypeError):
+            as_of = None
+        if as_of is not None:
+            return datetime.now(timezone.utc) - as_of > STALE_THRESHOLD
+    return _is_stale_row(row)
+
+
 @router.get("/money")
 def money_hub(
     request: Request,
     user_id: int = Depends(get_current_user_id),
     db: sqlite3.Connection = Depends(get_db),
+    csrf_token: str = Depends(get_csrf_token),
 ):
     accounts = accounts_repo.list_accounts(db, user_id)
     debts = debts_repo.list_debts(db, user_id)
+    bills = obligations_repo.list_obligations(db, user_id)
+    connections = bank_sync_repo.list_connections(db, user_id)
+    bank_dates = bank_sync_repo.latest_applied_balance_dates(db, user_id)
     context = {
         "account_count": len(accounts),
         "cash_on_hand_cents": calc.cash_on_hand(db, user_id),
         "debt_count": len(debts),
         "total_debt_cents": calc.total_debt(db, user_id),
-        "bill_count": len(obligations_repo.list_obligations(db, user_id)),
-        "bank_connection_count": len(bank_sync_repo.list_connections(db, user_id)),
+        "bill_count": len(bills),
+        "accounts": accounts,
+        "debts": debts,
+        "bills": bills,
+        "today_iso": date.today().isoformat(),
+        "bank_connection_count": len(connections),
+        "bank_attention_count": sum(
+            1 for connection in connections if connection["status"] == "error" or connection["last_error"]
+        ),
         "bank_pending_review_count": bank_sync_repo.count_unapplied_staging(db, user_id),
         "bank_unmatched_transaction_count": len(bank_sync_repo.list_unmatched_transactions(db, user_id)),
-        "stale_account_count": sum(1 for a in accounts if _is_stale_row(a)),
+        "stale_account_count": sum(1 for a in accounts if _account_is_stale(a, bank_dates)),
         "stale_debt_count": sum(1 for d in debts if _is_stale_row(d)),
         "bill_suggestion_count": _bill_suggestion_count(db, user_id),
+        "csrf_token": csrf_token,
     }
     return templates.TemplateResponse(request, "hubs/money.html", context)
 
@@ -83,16 +107,22 @@ def activity_hub(
     request: Request,
     user_id: int = Depends(get_current_user_id),
     db: sqlite3.Connection = Depends(get_db),
+    csrf_token: str = Depends(get_csrf_token),
 ):
+    purchases = purchases_repo.list_purchases(db, user_id)
+    income_events = income_repo.list_income_events(db, user_id)
     context = {
-        "purchase_count": len(purchases_repo.list_purchases(db, user_id)),
-        "income_count": len(income_repo.list_income_events(db, user_id)),
+        "purchase_count": len(purchases),
+        "income_count": len(income_events),
+        "purchases": purchases,
+        "income_events": income_events,
         # The hub itself shows the most recent ledger entries rather than only
         # linking to them -- landing on a page of navigation cards is a lot of
         # what made the app feel inert, and this is the one screen where actual
         # history can be surfaced without a second tap.
         "recent_entries": transactions_repo.list_recent(db, user_id, RECENT_ACTIVITY_LIMIT),
         "ledger_count": transactions_repo.count_for_user(db, user_id),
+        "csrf_token": csrf_token,
     }
     return templates.TemplateResponse(request, "hubs/activity.html", context)
 
@@ -102,8 +132,10 @@ def more_hub(
     request: Request,
     user_id: int = Depends(get_current_user_id),
     db: sqlite3.Connection = Depends(get_db),
+    csrf_token: str = Depends(get_csrf_token),
 ):
     context = {
         "snapshot_count": len(snapshots_repo.list_snapshots(db, user_id)),
+        "csrf_token": csrf_token,
     }
     return templates.TemplateResponse(request, "hubs/more.html", context)

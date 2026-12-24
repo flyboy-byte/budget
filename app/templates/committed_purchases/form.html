@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}{{ "Edit" if purchase else "New" }} Committed Purchase — Budget{% endblock %}
+{% block title %}{{ "Edit" if purchase else "New" }} Purchase — Budget{% endblock %}
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page page--narrow">
-  <h1>{{ "Edit" if purchase else "New" }} Committed Purchase</h1>
+  <a class="page-back" href="/committed-purchases">Purchases</a>
+  <h1>{{ "Edit" if purchase else "New" }} Purchase</h1>
   <div class="card">
     <form method="post" action="{{ action }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

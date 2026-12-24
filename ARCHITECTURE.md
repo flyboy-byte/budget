@@ -228,23 +228,32 @@ dataclass layer — `sqlite3.Row` proved sufficient throughout, never added.
   allowlist. Tested fully offline via `httpx.MockTransport`. `GET /accounts` may
   be held by the bridge and then answered with a redirect to the same request;
   `fetch_accounts` waits up to 100s and follows that redirect only when the next
-  URL is still an allowlisted SimpleFIN host. `fetch_accounts` parses
-  both SimpleFIN's `balance` (posted/ledger) and optional `available-balance` (posted
-  minus pending holds) fields. Which one gets applied is decided in
+  URL is still an allowlisted SimpleFIN host. Every fetch asks for `pending=1`,
+  because SimpleFIN omits pending transactions unless that flag is present, and a
+  redirect that drops the query gets the flag restored. Pending rows often arrive
+  with `posted=0`; the transaction date then comes from `transacted_at`, or from
+  today if the bank sent neither. `fetch_accounts` parses both SimpleFIN's
+  `balance` (posted/ledger) and optional `available-balance` (posted minus pending
+  holds) fields, and reads warnings from v2 `errlist` or the deprecated `errors`
+  string list. Which balance gets applied is decided in
   `app/routers/bank.py::sync_connection`/`scripts/bank_sync.py::sync_connection`, not
   here: debt-mapped links always use `balance` (SimpleFIN doesn't populate
   `available-balance` meaningfully for loan/credit products — confirmed 2026-08-05,
-  came back as `0.00` regardless of real balance); account-mapped links use
-  `available-balance` only when the user has opted in via the
-  `bank_sync_use_available_balance` setting (default off — this changes the "cash on
-  hand" number, so it's opt-in rather than a silent behavior change).
+  came back as `0.00` regardless of real balance); cash-mapped links use
+  `cash_balance_cents`, the lower of posted and available. A pending charge
+  therefore reduces cash, and a pending deposit does not raise it. A zero
+  available balance beside a non-zero posted balance is treated as missing.
+  After a fetch with no connection warning, unmatched pending rows the bank no
+  longer returns are dismissed, because a posted charge often comes back under a
+  new id. A warned fetch leaves those pending rows alone: an auth failure can
+  return an empty transaction list.
   `within_auto_apply_threshold(old, new, max_change)` is the other pure decision
   function here, backing the `bank_sync_auto_apply` setting (default off, threshold
   default $250 via `bank_sync_auto_apply_max_change_cents`): a freshly-staged
   balance within the threshold of the currently-stored one applies immediately
   (`_try_auto_apply` in both `bank.py::sync_connection` and
   `scripts/bank_sync.py::sync_connection` — duplicated between them for the same
-  reason the available-balance logic is) instead of waiting on manual review at
+  reason the cash-balance logic is) instead of waiting on manual review at
   `/bank/{id}/review`. Exists because the manual-only review step was found
   2026-08-30 to silently stall `safe_to_spend` for days at a time — sync succeeded
   daily but nothing ever prompted the user to go apply it. A jump bigger than the
@@ -337,14 +346,18 @@ dataclass layer — `sqlite3.Row` proved sufficient throughout, never added.
 
 Top-level nav is 4 destinations — **Home · Money · Activity · More**
 (`app/routers/hubs.py`) — not a flat module list; every entity still has its own full
-route/CRUD screen, the hubs are landing pages that group them.
+route/CRUD screen. On a phone the same four destinations sit in a bottom tab bar.
+Desktop keeps a top bar, with log out on the right.
 
-**Home (`/today`) is a cockpit, not a CRUD index.** Quick-action forms right on the
-dashboard (update a balance, record a payment, add a purchase, mark
-a bill paid, mark income received, "can I afford this?") each submit via HTMX and get
-back a confirmation plus an out-of-band-swapped refresh of the whole summary section —
-safe-to-spend, sparkline, debt priority all update in place, no navigation, no lost
-scroll position. Three of these (bill paid, purchase payment, income received) also
+**Home (`/`) is a cockpit, not a CRUD index.** `GET /today` redirects there, because
+PWA shortcuts and push notifications already point at `/today`. The hero states
+safe-to-spend first, then cash on hand, reserved cash, and how far short or free
+that leaves the number. Quick-action forms right on the dashboard (update a
+balance, record a payment, add a purchase, mark a bill paid, mark income received,
+"can I afford this?") each submit via HTMX and get back a confirmation plus an
+out-of-band-swapped refresh of the whole summary section — safe-to-spend,
+sparkline, debt priority all update in place, no navigation, no lost scroll
+position. Three of these (bill paid, purchase payment, income received) also
 debit/credit the default account and log a `transactions` row.
 
 When the schedule or the bank connection has fallen behind, Today shows a
@@ -357,27 +370,38 @@ occurrence strictly after today, so a bill months overdue does not stay overdue
 after one tap. The bill and income quick lists refresh with that same response.
 A debt whose `next_due_date` is in the past can be given a new date from the
 same card. A debt missing a minimum payment or due date can have both set there,
-because a zero minimum reserves nothing. Bank-sync errors and unmatched
-transactions are linked from that card. None of this changes the reserved-cash
-formulas in `calc.py`.
+because a zero minimum reserves nothing. Bank-sync failures, a connection
+warning that left the connection marked active, unmatched posted transactions,
+pending bank charges, and a synced balance waiting for review are named on that
+card, including the stored figure, the bank figure, and the jump. None of this
+changes the reserved-cash formulas in `calc.py`.
 
 The headline **Stale** badge is about account balances only. Safe-to-spend is
 cash on hand minus reserved commitments; a debt balance does not enter that
-number. An old debt balance is listed on Needs you and dims the position rail,
-and the digest says total debt may be old, without claiming safe-to-spend is
-running on old cash.
+number. A bank-linked cash account is aged from SimpleFIN's `balance-date`, not
+from `accounts.updated_at`, because reapplying the same stale bank figure bumps
+`updated_at` without the bank having refreshed. An old debt balance is listed on
+Needs you and dims the position rail, and the digest says total debt may be old,
+without claiming safe-to-spend is running on old cash.
 
 Dashboard shows: cash on hand, total debt, net position, reserved cash, safe-to-spend
 (with an On track/Negative badge and the sparkline), next paycheck, next due payment,
 debt priority list, forecast position (clearly labeled as forecast, never the primary
 number).
 
-**Activity (`/activity`) renders the recent ledger inline**, not just navigation cards,
-with `/ledger` as the full history. This is the read side of the `transactions` ledger:
-every write path (bills, payments, bank-transaction resolution) has always fed it, and
-these are the screens that show it back. `app/templates/partials/_ledger_rows.html` is
-shared by both so they can't drift on labelling or which direction an entry's sign
-points.
+**Money (`/money`) lists the accounts, debts, and unpaid bills themselves**, with
+cash on hand, total debt, any bank connection that needs attention, and any bank
+review waiting. The entity screens underneath are unchanged.
+
+**Activity (`/activity`) lists outstanding purchases and upcoming income**, then
+renders the recent ledger inline, with `/ledger` as the full history. This is the
+read side of the `transactions` ledger: every write path (bills, payments,
+bank-transaction resolution) has always fed it, and these are the screens that show
+it back. `app/templates/partials/_ledger_rows.html` is shared by both so they can't
+drift on labelling or which direction an entry's sign points.
+
+A bank-sync review names the stored balance, the synced balance, and the change.
+A jump over the auto-apply limit is called out as the reason the row waited.
 
 **Detected bills (`/bank/suggestions`)** lists recurring-charge candidates from bank
 history (`app/services/bill_detection.py`) with a one-tap "Add as bill" that creates a
@@ -391,8 +415,9 @@ Settings (`/settings`) is split into independently-submittable cards, notificati
 first: push subscribe/device list, digest email, and both alert thresholds (large
 transaction, low safe-to-spend) in one "Notifications" card at the top; calculation
 settings (protected floor, reserved window, forecast window, timezone, bank sync
-cooldown) in a separate card below; then password, 2FA, login method, admin (if
-applicable), and active sessions.
+cooldown, auto-apply) in a separate card below; then password, 2FA, login method,
+admin (if applicable), and active sessions. Cash accounts always sync to the
+lower of posted and available; that is no longer an opt-in toggle.
 
 ## Deployment
 

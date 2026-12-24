@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}{{ "Edit" if event else "New" }} Income Event — Budget{% endblock %}
+{% block title %}{{ "Edit" if event else "New" }} Income — Budget{% endblock %}
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page page--narrow">
-  <h1>{{ "Edit" if event else "New" }} Income Event</h1>
+  <a class="page-back" href="/income-events">Income</a>
+  <h1>{{ "Edit" if event else "New" }} Income</h1>
   <div class="card">
     <form method="post" action="{{ action }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

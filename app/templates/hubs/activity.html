@@ -2,21 +2,54 @@
 {% block title %}Activity — Budget{% endblock %}
 {% block body %}
 {% include "partials/nav.html" %}
-<main class="page">
+<main class="page page--wide">
   <h1>Activity</h1>
   <p class="text-muted mt-0 mb-4">What's coming in, going out, or already ordered.</p>
 
-  <div class="hub-grid">
-    <a class="hub-card" href="/committed-purchases">
-      <p class="hub-card__title">Purchases</p>
-      <p class="hub-card__stat">{{ purchase_count }} outstanding</p>
-      <p class="hub-card__desc">Ordered-but-not-billed and in-progress buys</p>
-    </a>
-    <a class="hub-card" href="/income-events">
-      <p class="hub-card__title">Income</p>
-      <p class="hub-card__stat">{{ income_count }} upcoming</p>
-      <p class="hub-card__desc">Paychecks and other expected money — forecast only, never counted as safe to spend yet</p>
-    </a>
+  <div class="hub-section">
+    <div class="hub-section__head">
+      <h2 class="mt-0">Purchases</h2>
+      <a class="btn-link" href="/committed-purchases">Manage purchases</a>
+    </div>
+    <p class="text-muted mt-0">{{ purchase_count }} outstanding</p>
+    {% if purchases %}
+    <ul class="position-list">
+      {% for purchase in purchases %}
+      <li class="position-row">
+        <div>
+          <div class="position-row__name">{{ purchase.name }}</div>
+          <div class="position-row__meta">{{ purchase.status }}{% if purchase.category %} · {{ purchase.category }}{% endif %}</div>
+        </div>
+        <div class="position-row__value">{{ purchase.remaining_cents | money }} left</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="table-wrap empty-state">Nothing outstanding. <a href="/committed-purchases/new">Add a purchase</a></div>
+    {% endif %}
+  </div>
+
+  <div class="hub-section">
+    <div class="hub-section__head">
+      <h2 class="mt-0">Income</h2>
+      <a class="btn-link" href="/income-events">Manage income</a>
+    </div>
+    <p class="text-muted mt-0">{{ income_count }} upcoming · forecast only, never counted as safe to spend yet</p>
+    {% if income_events %}
+    <ul class="position-list">
+      {% for event in income_events %}
+      <li class="position-row">
+        <div>
+          <div class="position-row__name">{{ event.source }}</div>
+          <div class="position-row__meta">expected {{ event.expected_date | human_date }} · {{ event.confidence }}</div>
+        </div>
+        <div class="position-row__value">{{ event.expected_amount_cents | money }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="table-wrap empty-state">No upcoming income logged.</div>
+    {% endif %}
   </div>
 
   <div class="page-header mt-4">
@@ -24,17 +57,10 @@
     {% if ledger_count %}<a class="btn-link" href="/ledger">See all {{ ledger_count }}</a>{% endif %}
   </div>
   {% if recent_entries %}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th>Date</th><th>What</th><th class="num">Amount</th></tr>
-        </thead>
-        <tbody>
-          {% set entries = recent_entries %}
-          {% include "partials/_ledger_rows.html" %}
-        </tbody>
-      </table>
-    </div>
+    <ul class="ledger-list">
+      {% set entries = recent_entries %}
+      {% include "partials/_ledger_rows.html" %}
+    </ul>
   {% else %}
     <div class="table-wrap empty-state">
       Nothing recorded yet. Mark a bill paid, log a payment, or tag a bank

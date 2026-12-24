@@ -3,6 +3,10 @@
 {% block body %}
 <div class="login-page">
   <div class="card login-card">
+    <div class="login-brand">
+      <p class="login-brand__name">Budget</p>
+      <p class="login-brand__line">What's actually safe to spend.</p>
+    </div>
     <h1>Log in</h1>
     {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
     <form method="post" action="/login">

@@ -1,5 +1,7 @@
 import sqlite3
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, Form, Request, status
 from fastapi.exceptions import HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -44,6 +46,7 @@ def list_debts(
             "debts": debts,
             "debt_payoffs": payoffs,
             "incomplete_debt_ids": incomplete_debt_ids,
+            "today_iso": date.today().isoformat(),
             "csrf_token": csrf_token,
         },
     )

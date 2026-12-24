@@ -4,11 +4,10 @@
 {% include "partials/nav.html" %}
 <main class="page page--dashboard">
   <div class="page-header">
-    <h1>Today</h1>
-    <form method="post" action="/logout">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="btn btn--secondary btn--small" type="submit">Log out</button>
-    </form>
+    <div>
+      <p class="page-kicker">{{ today_iso | human_date }}</p>
+      <h1>Today</h1>
+    </div>
   </div>
 
   <div class="dashboard-grid">

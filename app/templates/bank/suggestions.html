@@ -3,13 +3,13 @@
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page">
+  <a class="page-back" href="/money">Money</a>
   <div class="page-header">
     <h1>Detected Bills</h1>
-    <a class="btn-link" href="/money">Back to money</a>
   </div>
   <p class="text-muted mt-0 mb-4">
     Charges that look like they repeat, found in your bank history. Tap <strong>Add
-    as bill</strong> and it becomes a recurring obligation — no typing. Anything you
+    as bill</strong> and it becomes a recurring bill — no typing. Anything you
     add here starts counting against safe-to-spend as its due date approaches.
   </p>
 
@@ -20,44 +20,32 @@
   {% endif %}
 
   {% if suggestions %}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Merchant</th>
-            <th class="num">Typical amount</th>
-            <th>Repeats</th>
-            <th>Next due</th>
-            <th class="num">Seen</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for s in suggestions %}
-            <tr>
-              <td>
-                {{ s.merchant }}
-                <br><small class="text-muted">{{ s.sample_description }}</small>
-              </td>
-              <td class="num">{{ s.amount_cents | money }}</td>
-              <td>{{ s.recurrence_rule }}</td>
-              <td>{{ s.next_due_date | human_date }}</td>
-              <td class="num">{{ s.occurrence_count }}&times;</td>
-              <td>
-                <form method="post" action="/bank/suggestions/accept" class="inline-form">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <input type="hidden" name="merchant" value="{{ s.merchant }}">
-                  <input type="hidden" name="amount_cents" value="{{ s.amount_cents }}">
-                  <input type="hidden" name="recurrence_rule" value="{{ s.recurrence_rule }}">
-                  <input type="hidden" name="next_due_date" value="{{ s.next_due_date }}">
-                  <button class="btn btn--small" type="submit">Add as bill</button>
-                </form>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    <ul class="manage-list">
+      {% for s in suggestions %}
+        <li class="manage-row">
+          <div class="manage-row__body">
+            <p class="manage-row__name">{{ s.merchant }}</p>
+            <p class="manage-row__meta">{{ s.sample_description }}</p>
+            <p class="manage-row__meta">
+              {{ s.recurrence_rule }}
+              · next {{ s.next_due_date | human_date }}
+              · seen {{ s.occurrence_count }}&times;
+            </p>
+          </div>
+          <div class="manage-row__side">
+            <div class="manage-row__value">{{ s.amount_cents | money }}</div>
+            <form method="post" action="/bank/suggestions/accept">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="merchant" value="{{ s.merchant }}">
+              <input type="hidden" name="amount_cents" value="{{ s.amount_cents }}">
+              <input type="hidden" name="recurrence_rule" value="{{ s.recurrence_rule }}">
+              <input type="hidden" name="next_due_date" value="{{ s.next_due_date }}">
+              <button class="btn btn--small" type="submit">Add as bill</button>
+            </form>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
   {% else %}
     <div class="table-wrap empty-state">
       {% if deep_scanned %}

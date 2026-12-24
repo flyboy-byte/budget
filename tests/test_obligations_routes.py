@@ -72,7 +72,7 @@ def test_list_excludes_paid(client, db, user_id):
         },
     )
     response = client.get("/obligations")
-    assert "No unpaid obligations" in response.text
+    assert "No unpaid bills" in response.text
 
 
 def test_update_obligation(client, db, user_id):

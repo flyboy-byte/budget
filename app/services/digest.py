@@ -5,7 +5,7 @@ the same functions the dashboard uses. Skips silently (returns False) when a use
 hasn't set a digest_email in Settings — this is opt-in, not on by default.
 """
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
@@ -70,9 +70,17 @@ def _catchup_lines(conn: sqlite3.Connection, user_id: int, today: date) -> list[
         saved.get("stale_balance_threshold_days", calc.DEFAULT_SETTINGS["stale_balance_threshold_days"])
     )
     stale_accounts = []
+    bank_dates = bank_sync_repo.latest_applied_balance_dates(conn, user_id)
     for row in accounts_repo.list_accounts(conn, user_id):
-        updated = parse_db_timestamp(row["updated_at"])
-        if updated is None or (today - updated.date()).days > threshold_days:
+        bank_ts = bank_dates.get(row["id"])
+        if bank_ts:
+            try:
+                as_of = datetime.fromtimestamp(int(bank_ts), tz=timezone.utc)
+            except (OverflowError, OSError, ValueError, TypeError):
+                as_of = parse_db_timestamp(row["updated_at"])
+        else:
+            as_of = parse_db_timestamp(row["updated_at"])
+        if as_of is None or (today - as_of.date()).days > threshold_days:
             stale_accounts.append(row["name"])
     if stale_accounts:
         lines.append(
@@ -94,6 +102,10 @@ def _catchup_lines(conn: sqlite3.Connection, user_id: int, today: date) -> list[
         if connection["status"] == "error":
             detail = f": {connection['last_error']}" if connection["last_error"] else ""
             lines.append(f"Bank sync for {connection['label']} failed{detail}.")
+        elif connection["last_error"]:
+            lines.append(
+                f"Bank sync for {connection['label']} needs attention: {connection['last_error']}."
+            )
 
     today_iso = today.isoformat()
     overdue_bills = [
@@ -146,10 +158,18 @@ def _body(conn: sqlite3.Connection, user_id: int, today: date) -> str:
     else:
         lines.append("Nothing scheduled. If that's wrong, the app doesn't know about your bills yet.")
 
-    unmatched = len(bank_sync_repo.list_unmatched_transactions(conn, user_id))
-    if unmatched:
-        noun = "transaction" if unmatched == 1 else "transactions"
-        lines.append(f"{unmatched} bank {noun} waiting to be sorted (Money → Match Transactions).")
+    unmatched_rows = bank_sync_repo.list_unmatched_transactions(conn, user_id)
+    pending = [row for row in unmatched_rows if row["pending"]]
+    posted = [row for row in unmatched_rows if not row["pending"]]
+    if pending:
+        total = sum(-row["amount_cents"] for row in pending)
+        noun = "charge" if len(pending) == 1 else "charges"
+        lines.append(
+            f"{format_cents(total)} in {len(pending)} pending bank {noun} has not posted yet."
+        )
+    if posted:
+        noun = "transaction" if len(posted) == 1 else "transactions"
+        lines.append(f"{len(posted)} bank {noun} waiting to be sorted (Money → Match Transactions).")
 
     lines.append("")
     lines.append("WHERE YOU STAND")

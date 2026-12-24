@@ -74,24 +74,14 @@ def test_saving_settings_persists_and_affects_calc(client, db, user_id):
     assert calc.get_setting(db, user_id, "timezone") == "America/Denver"
 
 
-def test_bank_sync_use_available_balance_defaults_off_and_can_be_enabled(client, db, user_id):
-    csrf = get_csrf_token(client)
-    client.post(
-        "/settings",
-        data={
-            "protected_savings_floor": "0.00",
-            "reserved_window_mode": "end_of_month",
-            "reserved_window_fixed_days": "14",
-            "forecast_window_days": "30",
-            "forecast_income_confidence": "confirmed",
-            "timezone": "UTC",
-            "csrf_token": csrf,
-        },
-    )
-    assert calc.get_setting(db, user_id, "bank_sync_use_available_balance") == "0"
+def test_settings_explains_conservative_bank_cash_without_a_toggle(client, db, user_id):
+    response = client.get("/settings")
+    assert response.status_code == 200
+    assert "lower of the bank's posted balance and its available balance" in response.text
+    assert 'name="bank_sync_use_available_balance"' not in response.text
 
     csrf = get_csrf_token(client)
-    response = client.post(
+    saved = client.post(
         "/settings",
         data={
             "protected_savings_floor": "0.00",
@@ -100,12 +90,10 @@ def test_bank_sync_use_available_balance_defaults_off_and_can_be_enabled(client,
             "forecast_window_days": "30",
             "forecast_income_confidence": "confirmed",
             "timezone": "UTC",
-            "bank_sync_use_available_balance": "1",
             "csrf_token": csrf,
         },
     )
-    assert response.status_code == 200
-    assert calc.get_setting(db, user_id, "bank_sync_use_available_balance") == "1"
+    assert saved.status_code == 200
 
 
 def test_bank_sync_auto_apply_defaults_off_and_can_be_enabled_with_custom_threshold(client, db, user_id):

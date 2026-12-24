@@ -20,6 +20,20 @@
     <p class="hero-stat__value{% if is_stale %} hero-stat__value--stale{% elif safe_to_spend_cents < 0 %} hero-stat__value--negative{% endif %}">
       {{ safe_to_spend_cents | money }}
     </p>
+    <div class="money-stack">
+      <div class="money-stack__item">
+        <p class="money-stack__label">Cash on hand</p>
+        <p class="money-stack__value">{{ cash_on_hand_cents | money }}</p>
+      </div>
+      <div class="money-stack__item">
+        <p class="money-stack__label">Reserved</p>
+        <p class="money-stack__value">{{ reserved_cash_cents | money }}</p>
+      </div>
+      <div class="money-stack__item">
+        <p class="money-stack__label">{% if safe_to_spend_cents < 0 %}Short{% else %}Free{% endif %}</p>
+        <p class="money-stack__value">{{ (safe_to_spend_cents if safe_to_spend_cents >= 0 else -safe_to_spend_cents) | money }}</p>
+      </div>
+    </div>
     {% if is_stale %}
       <p class="hero-stat__note mt-0">{% if stale_oldest_days is none %}last update unknown{% else %}as of {{ stale_oldest_days }} day{{ 's' if stale_oldest_days != 1 else '' }} ago{% endif %}</p>
     {% elif trend_delta_cents is not none %}
@@ -89,7 +103,7 @@
         <ul class="stale-row-list">
           {% for row in stale_rows %}
           <li class="stale-row">
-            <span>{{ row.name }} {% if row.days is none %}has no readable last-updated date{% else %}last updated {{ row.days }} day{{ 's' if row.days != 1 else '' }} ago{% endif %}</span>
+            <span>{{ row.name }} {% if row.days is none %}has no readable last-updated date{% elif row.from_bank %}bank last reported this {{ row.days }} day{{ 's' if row.days != 1 else '' }} ago{% else %}last updated {{ row.days }} day{{ 's' if row.days != 1 else '' }} ago{% endif %}</span>
             <form class="inline-form" hx-post="/today/balance" hx-target="#stale-result-{{ row.kind }}-{{ row.id }}" hx-swap="innerHTML">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="target" value="{{ row.kind }}:{{ row.id }}">
@@ -118,44 +132,96 @@
     <div class="alert alert--error mt-4">
       {% for conn in bank_errors %}
       <p class="mt-0{% if not loop.last %} mb-2{% endif %}">
-        Bank sync for {{ conn.label }} failed{% if conn.last_error %}: {{ conn.last_error }}{% endif %}.
+        {% if conn.status == 'error' %}
+          Bank sync for {{ conn.label }} failed{% if conn.last_error %}: {{ conn.last_error }}{% endif %}.
+        {% else %}
+          Bank sync for {{ conn.label }} needs attention{% if conn.last_error %}: {{ conn.last_error }}{% endif %}.
+        {% endif %}
+        {% if conn.last_error and 'auth' in conn.last_error|lower %}
+          The bank wants you to sign in again on SimpleFIN, then sync.
+        {% endif %}
         <a href="/bank">Open bank sync</a>
       </p>
       {% endfor %}
     </div>
     {% endif %}
 
+    {% if pending_bank_transactions %}
+    <h2 class="catchup-heading">Pending at the bank</h2>
+    <p class="mt-0 text-muted">These charges have not posted yet. Cash on hand uses the lower of posted and available, so a hold the bank has already taken is already out of safe-to-spend.</p>
+    <p class="catchup-item__title">{{ pending_spend_cents | money }} still pending</p>
+    <ul class="stale-row-list">
+      {% for txn in pending_bank_transactions %}
+      <li class="stale-row">
+        <span>{{ txn.description or 'Pending charge' }} · {{ txn.posted_date | human_date }}</span>
+        <span>{{ txn.amount_cents | money }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="mt-2"><a href="/bank/transactions">Sort bank transactions</a></p>
+    {% endif %}
+
+    {% if pending_reviews %}
+    <h2 class="catchup-heading">Bank balances waiting for a yes</h2>
+    {% for review in pending_reviews %}
+    <div class="catchup-item">
+      <div>
+        <p class="catchup-item__title">{{ review.name }}</p>
+        <p class="catchup-item__meta">
+          Stored {{ review.old_balance_cents | money }} · bank says {{ review.synced_balance_cents | money }}
+          ({{ '+' if review.delta_cents > 0 else '' }}{{ review.delta_cents | money }}).
+          {% if review.over_threshold %}Over the {{ review.threshold_cents | money }} auto-apply limit.{% endif %}
+        </p>
+      </div>
+      <div class="catchup-item__actions">
+        <a class="btn btn--small" href="/bank/{{ review.connection_id }}/review">Review</a>
+      </div>
+    </div>
+    {% endfor %}
+    {% endif %}
+
     {% if unmatched_bank_count %}
-    <p class="mt-4 mb-0">
-      <a href="/bank/transactions">{{ unmatched_bank_count }} bank transaction{{ 's' if unmatched_bank_count != 1 }} waiting to be sorted</a>
-    </p>
+    <div class="catchup-callout">
+      <p>{{ unmatched_bank_count }} bank transaction{{ 's' if unmatched_bank_count != 1 }} waiting to be sorted</p>
+      <a class="btn btn--small" href="/bank/transactions">Sort them</a>
+    </div>
     {% endif %}
 
     {% if overdue_bills %}
     <h2 class="catchup-heading">Overdue bills</h2>
-    <ul class="stale-row-list">
+    <div class="stale-row-list">
       {% for bill in overdue_bills %}
-      <li class="stale-row" id="catchup-bill-{{ bill.id }}">
-        <span>{{ bill.name }} — {{ bill.amount_cents | money }} was due {{ bill.due_date | human_date }}</span>
-        <button class="btn-link" hx-post="/today/bill-paid/{{ bill.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-bill-{{ bill.id }}" hx-swap="outerHTML">Paid now</button>
-        <button class="btn-link" hx-post="/today/bill-settled/{{ bill.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-bill-{{ bill.id }}" hx-swap="outerHTML">Already settled</button>
-      </li>
+      <div class="catchup-item" id="catchup-bill-{{ bill.id }}">
+        <div>
+          <p class="catchup-item__title">{{ bill.name }}</p>
+          <p class="catchup-item__meta">{{ bill.amount_cents | money }} was due {{ bill.due_date | human_date }}</p>
+        </div>
+        <div class="catchup-item__actions">
+          <button class="btn btn--small" hx-post="/today/bill-paid/{{ bill.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-bill-{{ bill.id }}" hx-swap="outerHTML">Paid now</button>
+          <button class="btn btn--small btn--secondary" hx-post="/today/bill-settled/{{ bill.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-bill-{{ bill.id }}" hx-swap="outerHTML">Already settled</button>
+        </div>
+      </div>
       {% endfor %}
-    </ul>
+    </div>
     <p class="hero-stat__note">Paid now moves cash. Already settled only brings the due date current.</p>
     {% endif %}
 
     {% if overdue_income %}
     <h2 class="catchup-heading">Income that should already have arrived</h2>
-    <ul class="stale-row-list">
+    <div class="stale-row-list">
       {% for event in overdue_income %}
-      <li class="stale-row" id="catchup-income-{{ event.id }}">
-        <span>{{ event.source }} — {{ event.expected_amount_cents | money }} expected {{ event.expected_date | human_date }}</span>
-        <button class="btn-link" hx-post="/today/income-received/{{ event.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-income-{{ event.id }}" hx-swap="outerHTML">Received now</button>
-        <button class="btn-link" hx-post="/today/income-settled/{{ event.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-income-{{ event.id }}" hx-swap="outerHTML">Already received</button>
-      </li>
+      <div class="catchup-item" id="catchup-income-{{ event.id }}">
+        <div>
+          <p class="catchup-item__title">{{ event.source }}</p>
+          <p class="catchup-item__meta">{{ event.expected_amount_cents | money }} expected {{ event.expected_date | human_date }}</p>
+        </div>
+        <div class="catchup-item__actions">
+          <button class="btn btn--small" hx-post="/today/income-received/{{ event.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-income-{{ event.id }}" hx-swap="outerHTML">Received now</button>
+          <button class="btn btn--small btn--secondary" hx-post="/today/income-settled/{{ event.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-income-{{ event.id }}" hx-swap="outerHTML">Already received</button>
+        </div>
+      </div>
       {% endfor %}
-    </ul>
+    </div>
     {% endif %}
 
     {% if overdue_debts %}
@@ -167,7 +233,7 @@
         <form class="inline-form catchup-due" hx-post="/today/debt-due/{{ debt.id }}" hx-target="closest li" hx-swap="outerHTML">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="date" name="next_due_date" required aria-label="Next due date for {{ debt.name }}">
-          <button class="btn-link" type="submit">Set next due</button>
+          <button class="btn btn--small" type="submit">Set next due</button>
         </form>
       </li>
       {% endfor %}
@@ -188,7 +254,7 @@
                  {% if debt.minimum_payment_cents %}value="{{ '%.2f'|format(debt.minimum_payment_cents / 100) }}"{% endif %}>
           <input type="date" name="next_due_date" required aria-label="Next due date for {{ debt.name }}"
                  {% if debt.next_due_date %}value="{{ debt.next_due_date }}"{% endif %}>
-          <button class="btn-link" type="submit">Save terms</button>
+          <button class="btn btn--small" type="submit">Save terms</button>
         </form>
       </li>
       {% endfor %}
@@ -209,7 +275,7 @@
           <input type="number" step="0.01" min="0" name="amount"
                  placeholder="{{ '%.2f'|format(row.balance_cents / 100) }}" required
                  aria-label="Current balance for {{ row.name }}">
-          <button class="btn-link" type="submit">Update</button>
+          <button class="btn btn--small" type="submit">Update</button>
         </form>
         <span id="stale-debt-{{ row.id }}"></span>
       </li>
@@ -267,6 +333,19 @@
       <p class="stat-tile__value">{{ net_position_cents | money }}</p>
     </div>
   </div>
+  {% if rail_accounts %}
+  <ul class="rail-list mb-4">
+    {% for account in rail_accounts %}
+    <li>
+      <div>
+        <div class="rail-list__name">{{ account.name }}</div>
+        <div class="rail-list__meta">{{ account.type }}</div>
+      </div>
+      <div class="rail-list__value">{{ account.balance_cents | money }}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   </div>
 
   <div class="section">
@@ -281,7 +360,7 @@
   <div class="section">
     <h2>Next due payment</h2>
     {% if next_due_payment %}
-      <p class="mt-0">{{ next_due_payment.name }} ({{ next_due_payment.kind }}) — {{ next_due_payment.amount_cents | money }} due {{ next_due_payment.due_date | human_date }}</p>
+      <p class="mt-0">{{ next_due_payment.name }} ({{ next_due_payment.kind }}) — {{ next_due_payment.amount_cents | money }} {% if next_due_payment.due_date < today_iso %}overdue since{% else %}due{% endif %} {{ next_due_payment.due_date | human_date }}</p>
     {% else %}
       <p class="mt-0 text-muted">Nothing outstanding.</p>
     {% endif %}
@@ -290,31 +369,26 @@
   <div class="section">
     <h2>Debt priority</h2>
     {% if debt_priority %}
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>Debt</th><th class="num">Balance</th><th>APR</th></tr>
-          </thead>
-          <tbody>
-            {% for debt in debt_priority %}
-              {% set payoff = debt_payoffs.get(debt.id) if debt_payoffs else none %}
-              <tr>
-                <td>
-                  {% if loop.first %}<span class="badge badge--accent">Main target</span>{% endif %} {{ debt.name }}
-                  {% if loop.first and debt_priority_reason %}<br><span class="table-note">{{ debt_priority_reason }}</span>{% endif %}
-                  {% if payoff and payoff.payoff_impossible %}
-                    <br><span class="table-note text-bad">won't pay off at current minimum</span>
-                  {% elif payoff %}
-                    <br><span class="table-note">~{{ payoff.months }} mo / {{ payoff.total_interest_cents | money }} interest</span>
-                  {% endif %}
-                </td>
-                <td class="num">{{ debt.balance_cents | money }}</td>
-                <td>{% if debt.apr_bps %}{{ "%.2f"|format(debt.apr_bps / 100) }}%{% else %}—{% endif %}</td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+      <ol class="priority-list">
+        {% for debt in debt_priority %}
+          {% set payoff = debt_payoffs.get(debt.id) if debt_payoffs else none %}
+          <li>
+            <div class="priority-list__top">
+              <span>{% if loop.first %}<span class="badge badge--accent">Main target</span> {% endif %}{{ debt.name }}</span>
+              <span>{{ debt.balance_cents | money }}</span>
+            </div>
+            {% if loop.first and debt_priority_reason %}<p class="table-note mt-2 mb-0">{{ debt_priority_reason }}</p>{% endif %}
+            <p class="table-note mt-2 mb-0">
+              {% if debt.apr_bps %}{{ "%.2f"|format(debt.apr_bps / 100) }}%{% else %}APR unknown{% endif %}
+              {% if payoff and payoff.payoff_impossible %}
+                · <span class="text-bad">won't pay off at current minimum</span>
+              {% elif payoff %}
+                · ~{{ payoff.months }} mo / {{ payoff.total_interest_cents | money }} interest
+              {% endif %}
+            </p>
+          </li>
+        {% endfor %}
+      </ol>
     {% else %}
       <p class="mt-0 text-muted">No active debts.</p>
     {% endif %}
@@ -323,6 +397,8 @@
   <section class="card card--dashed mt-0">
     <p class="hero-stat__label">Forecast position (not the default number)</p>
     <p class="hero-stat__value hero-stat__value--small">{{ forecast_position_cents | money }}</p>
+    <p class="hero-stat__note">Includes future income. Safe to spend above does not.</p>
+    <p class="mt-2 mb-0"><a class="btn-link" href="/forecast">Open the forecast</a></p>
   </section>
   {% endif %}
   </div>

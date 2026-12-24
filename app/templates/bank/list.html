@@ -3,6 +3,7 @@
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page">
+  <a class="page-back" href="/money">Money</a>
   <div class="page-header">
     <h1>Bank Sync</h1>
     <div>
@@ -10,6 +11,15 @@
       <a class="btn btn--small" href="/bank/connect">+ Connect a bank</a>
     </div>
   </div>
+
+  {% if pending_review_count %}
+  <div class="catchup-callout mb-4">
+    <p>{{ pending_review_count }} synced balance{{ 's' if pending_review_count != 1 }} waiting for a yes</p>
+    {% if pending_review_connection_id %}
+    <a class="btn btn--small" href="/bank/{{ pending_review_connection_id }}/review">Review</a>
+    {% endif %}
+  </div>
+  {% endif %}
 
   {% if connections %}
     {% for entry in connections %}
@@ -22,12 +32,12 @@
               {% if connection.status == 'error' %}
                 <span class="badge badge--risky">Needs reconnect</span> {{ connection.last_error }}
               {% elif connection.last_synced_at %}
-                Last synced {{ connection.last_synced_at }}
+                Last synced {{ connection.last_synced_at[:10] | human_date }}
                 {% if entry.stale %}
                   <span class="badge badge--warning">Hasn't synced in a while</span>
                 {% endif %}
                 {% if connection.last_error %}
-                  <br><span class="badge badge--warning">Partial sync</span> {{ connection.last_error }}
+                  <br><span class="badge badge--warning">Needs attention</span> {{ connection.last_error }}
                 {% endif %}
               {% else %}
                 Never synced
@@ -47,45 +57,35 @@
         </div>
 
         {% if entry.links %}
-        <div class="table-wrap mt-4">
-          <table>
-            <thead>
-              <tr><th>Bank account</th><th>Mapped to</th><th></th></tr>
-            </thead>
-            <tbody>
-              {% for link_entry in entry.links %}
-                {% set link = link_entry.row %}
-                <tr>
-                  <td>{{ link.sfin_account_name }}</td>
-                  <td>
-                    <form method="post" action="/bank/{{ connection.id }}/links/{{ link.id }}" class="inline-form bank-map-form">
-                      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                      <select name="target" class="bank-map-select" onchange="handleBankMapChange(this)">
-                        <option value="">— not linked —</option>
-                        <optgroup label="Accounts">
-                          {% for account in accounts %}
-                            <option value="account:{{ account.id }}" {% if link.account_id == account.id %}selected{% endif %}>{{ account.name }}</option>
-                          {% endfor %}
-                          <option value="new_account">+ Create new account</option>
-                        </optgroup>
-                        <optgroup label="Debts">
-                          {% for debt in debts %}
-                            <option value="debt:{{ debt.id }}" {% if link.debt_id == debt.id %}selected{% endif %}>{{ debt.name }}</option>
-                          {% endfor %}
-                          <option value="new_debt">+ Create new debt</option>
-                        </optgroup>
-                      </select>
-                      <span class="bank-map-new" style="display:none">
-                        <input type="text" name="new_name" placeholder="Name">
-                        <button class="btn btn--small" type="submit">Create &amp; link</button>
-                      </span>
-                    </form>
-                  </td>
-                  <td></td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
+        <div class="mt-4">
+          {% for link_entry in entry.links %}
+            {% set link = link_entry.row %}
+            <div class="bank-map-row">
+              <p class="bank-map-row__name">{{ link.sfin_account_name }}</p>
+              <form method="post" action="/bank/{{ connection.id }}/links/{{ link.id }}" class="inline-form bank-map-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <select name="target" class="bank-map-select" onchange="handleBankMapChange(this)">
+                  <option value="">— not linked —</option>
+                  <optgroup label="Accounts">
+                    {% for account in accounts %}
+                      <option value="account:{{ account.id }}" {% if link.account_id == account.id %}selected{% endif %}>{{ account.name }}</option>
+                    {% endfor %}
+                    <option value="new_account">+ Create new account</option>
+                  </optgroup>
+                  <optgroup label="Debts">
+                    {% for debt in debts %}
+                      <option value="debt:{{ debt.id }}" {% if link.debt_id == debt.id %}selected{% endif %}>{{ debt.name }}</option>
+                    {% endfor %}
+                    <option value="new_debt">+ Create new debt</option>
+                  </optgroup>
+                </select>
+                <span class="bank-map-new" style="display:none">
+                  <input type="text" name="new_name" placeholder="Name">
+                  <button class="btn btn--small" type="submit">Create &amp; link</button>
+                </span>
+              </form>
+            </div>
+          {% endfor %}
         </div>
         {% else %}
         <p class="text-muted">No accounts seen yet — sync to discover accounts on this connection.</p>

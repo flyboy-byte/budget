@@ -581,3 +581,116 @@ def test_composition_bar_stays_four_segment_when_stale_and_negative(client, db, 
     # caught via screenshot during manual verification, not by an assertion.
     assert "Free -$" not in response.text
     assert "Free $0.00" in response.text
+
+
+def test_today_alias_redirects_to_the_dashboard(client):
+    response = client.get("/today", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
+def test_dashboard_lists_a_pending_bank_balance_review(client, db, user_id, monkeypatch):
+    from app import crypto
+    from app.repositories import bank_sync as bank_sync_repo
+
+    monkeypatch.setenv("BANK_SYNC_ENCRYPTION_KEY", "9OYhjp1emy1J_NArPCEPTGgFUzRMc1BY3Qlcztew44I=")
+    db.execute(
+        "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 50000)",
+        (user_id,),
+    )
+    encrypted = crypto.encrypt("https://key:secret@bridge.simplefin.org/simplefin")
+    connection_id = bank_sync_repo.create_connection(db, user_id, "umb", encrypted)
+    account_id = db.execute("SELECT id FROM accounts WHERE user_id = ?", (user_id,)).fetchone()["id"]
+    link_id = bank_sync_repo.upsert_link(db, user_id, connection_id, "sfin-1", "Checking")
+    bank_sync_repo.set_link_target(db, user_id, link_id, "account", account_id)
+    db.commit()
+    bank_sync_repo.create_staging_row(db, user_id, link_id, 10000)
+    db.commit()
+
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Needs you" in response.text
+    assert "Bank balances waiting for a yes" in response.text
+    assert "Checking" in response.text
+    assert "$100.00" in response.text
+    assert f'href="/bank/{connection_id}/review"' in response.text
+
+
+def test_dashboard_shows_active_connection_warning(client, db, user_id):
+    db.execute(
+        "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 50000)",
+        (user_id,),
+    )
+    db.execute(
+        """INSERT INTO bank_connections (user_id, label, access_url_encrypted, status, last_error)
+           VALUES (?, 'umb', X'00', 'active', 'Connection to UMB Bank may need attention. Auth required')""",
+        (user_id,),
+    )
+    db.commit()
+
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Needs you" in response.text
+    assert "Bank sync for umb needs attention" in response.text
+    assert "Auth required" in response.text
+    assert "sign in again on SimpleFIN" in response.text
+
+
+def test_dashboard_lists_pending_bank_charges(client, db, user_id, monkeypatch):
+    from app import crypto
+    from app.repositories import bank_sync as bank_sync_repo
+
+    monkeypatch.setenv("BANK_SYNC_ENCRYPTION_KEY", "9OYhjp1emy1J_NArPCEPTGgFUzRMc1BY3Qlcztew44I=")
+    db.execute(
+        "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 50000)",
+        (user_id,),
+    )
+    encrypted = crypto.encrypt("https://key:secret@bridge.simplefin.org/simplefin")
+    connection_id = bank_sync_repo.create_connection(db, user_id, "umb", encrypted)
+    account_id = db.execute("SELECT id FROM accounts WHERE user_id = ?", (user_id,)).fetchone()["id"]
+    link_id = bank_sync_repo.upsert_link(db, user_id, connection_id, "sfin-1", "Checking")
+    bank_sync_repo.set_link_target(db, user_id, link_id, "account", account_id)
+    db.commit()
+    bank_sync_repo.create_transaction_staging_rows(
+        db, user_id, link_id,
+        [{
+            "sfin_transaction_id": "p1",
+            "posted_date": "2026-12-23",
+            "amount_cents": -8420,
+            "description": "Hardware Store",
+            "pending": True,
+        }],
+    )
+    db.commit()
+
+    response = client.get("/")
+    assert "Pending at the bank" in response.text
+    assert "Hardware Store" in response.text
+    assert "$84.20" in response.text
+    assert "waiting to be sorted" not in response.text
+
+
+def test_dashboard_stale_badge_follows_bank_balance_date(client, db, user_id, monkeypatch):
+    from app import crypto
+    from app.repositories import bank_sync as bank_sync_repo
+
+    monkeypatch.setenv("BANK_SYNC_ENCRYPTION_KEY", "9OYhjp1emy1J_NArPCEPTGgFUzRMc1BY3Qlcztew44I=")
+    db.execute(
+        """INSERT INTO accounts (user_id, name, type, balance_cents, updated_at)
+           VALUES (?, 'Checking', 'checking', 13219, '2026-12-24T21:15:00.000000Z')""",
+        (user_id,),
+    )
+    encrypted = crypto.encrypt("https://key:secret@bridge.simplefin.org/simplefin")
+    connection_id = bank_sync_repo.create_connection(db, user_id, "umb", encrypted)
+    account_id = db.execute("SELECT id FROM accounts WHERE user_id = ?", (user_id,)).fetchone()["id"]
+    link_id = bank_sync_repo.upsert_link(db, user_id, connection_id, "sfin-1", "Checking")
+    bank_sync_repo.set_link_target(db, user_id, link_id, "account", account_id)
+    db.commit()
+    # 2026-11-04, the live UMB checking balance-date while the app kept rewriting updated_at.
+    staging_id = bank_sync_repo.create_staging_row(db, user_id, link_id, 13219, 1793750400)
+    bank_sync_repo.mark_staging_applied(db, user_id, staging_id)
+    db.commit()
+
+    response = client.get("/")
+    assert ">Stale<" in response.text
+    assert "bank last reported this" in response.text

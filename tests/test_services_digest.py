@@ -230,3 +230,27 @@ def test_digest_includes_next_due_payment(db, user_id, monkeypatch):
     digest.send_digest(db, user_id, TODAY, transport=_mock_client(handler))
     assert "Rent" in captured["body"]["text"]
     assert "$900.00" in captured["body"]["text"]
+
+
+def test_digest_names_an_active_connection_warning(db, user_id, monkeypatch):
+    monkeypatch.setattr(config, "RESEND_API_KEY", "test-key")
+    accounts_repo.create_account(db, user_id, "Checking", "checking", 100000)
+    db.execute(
+        """INSERT INTO bank_connections (user_id, label, access_url_encrypted, status, last_error)
+           VALUES (?, 'umb', X'00', 'active', 'Auth required')""",
+        (user_id,),
+    )
+    settings_repo.upsert(db, user_id, "digest_email", "alice@example.com")
+    db.commit()
+
+    captured = {}
+
+    def handler(request):
+        import json
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"id": "abc"})
+
+    digest.send_digest(db, user_id, TODAY, transport=_mock_client(handler))
+    text = captured["body"]["text"]
+    assert "Bank sync for umb needs attention: Auth required." in text
+    assert captured["body"]["subject"].startswith("Budget: needs a catch-up")

@@ -2,6 +2,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import RedirectResponse
 
 from app.deps import get_current_user_id, get_db
 from app.repositories import accounts as accounts_repo
@@ -57,30 +58,70 @@ def _stale_rows(rows: list[tuple[str, sqlite3.Row]], threshold_days: int) -> lis
     ]
 
 
-def _balance_freshness(accounts: list[sqlite3.Row], threshold_days: int) -> dict:
+def _account_as_of(row: sqlite3.Row, bank_dates: dict[int, int]) -> datetime | None:
+    """Bank-linked cash uses SimpleFIN's balance-date. accounts.updated_at moves
+    when a sync writes the same stale figure again, so it cannot vouch for the
+    bank having actually refreshed."""
+    bank_ts = bank_dates.get(row["id"])
+    if bank_ts:
+        try:
+            return datetime.fromtimestamp(int(bank_ts), tz=timezone.utc)
+        except (OverflowError, OSError, ValueError, TypeError):
+            pass
+    return dates.parse_db_timestamp(row["updated_at"])
+
+
+def _stale_accounts(
+    accounts: list[sqlite3.Row], bank_dates: dict[int, int], threshold_days: int
+) -> list[dict]:
+    threshold = timedelta(days=threshold_days)
+    aged = []
+    for row in accounts:
+        as_of = _account_as_of(row, bank_dates)
+        age = None if as_of is None else datetime.now(timezone.utc) - as_of
+        if age is None or age > threshold:
+            aged.append((row, age, row["id"] in bank_dates))
+    aged.sort(key=lambda triple: -(triple[1].total_seconds() if triple[1] is not None else float("inf")))
+    return [
+        {
+            "kind": "account",
+            "id": row["id"],
+            "name": row["name"],
+            "days": age.days if age is not None else None,
+            "balance_cents": row["balance_cents"],
+            "from_bank": from_bank,
+        }
+        for row, age, from_bank in aged
+    ]
+
+
+def _balance_freshness(
+    accounts: list[sqlite3.Row], bank_dates: dict[int, int], threshold_days: int
+) -> dict:
     """Whether the headline number has a basis to be shown at full confidence.
 
     Safe-to-spend is cash on hand minus reserved commitments. Debt balances do
     not enter that number — only minimum payments do — so an old debt balance
     must not mute the headline or claim the number is running on old cash.
-    Account ages use the same updated_at field as hubs.py, with the tighter
-    settings-backed threshold, because this gate is about the headline itself.
+    Linked cash accounts use the bank's own balance-date; unlinked accounts
+    still use updated_at.
     """
-    stale = _stale_rows([("account", row) for row in accounts], threshold_days)
+    stale = _stale_accounts(accounts, bank_dates, threshold_days)
     if not stale:
         return {"is_stale": False}
     # Sparkline dashing uses the last day an account balance actually changed.
     # A snapshot can still shift from a bill rolling into the reserved window
     # with no balance edit; that is not itemized further here.
-    freshest_updated_at = max(
-        (row["updated_at"] for row in accounts if dates.parse_db_timestamp(row["updated_at"])),
-        default=None,
-    )
+    freshest = None
+    for row in accounts:
+        as_of = _account_as_of(row, bank_dates)
+        if as_of is not None and (freshest is None or as_of > freshest):
+            freshest = as_of
     return {
         "is_stale": True,
         "stale_oldest_days": stale[0]["days"],
         "stale_rows": stale,
-        "last_real_update_date": freshest_updated_at[:10] if freshest_updated_at else None,
+        "last_real_update_date": freshest.date().isoformat() if freshest else None,
     }
 
 
@@ -253,7 +294,8 @@ def build_dashboard_context(db: sqlite3.Connection, user_id: int) -> dict:
     stale_threshold_days = int(
         saved_settings.get("stale_balance_threshold_days", calc.DEFAULT_SETTINGS["stale_balance_threshold_days"])
     )
-    freshness = _balance_freshness(accounts, stale_threshold_days)
+    bank_dates = bank_sync_repo.latest_applied_balance_dates(db, user_id)
+    freshness = _balance_freshness(accounts, bank_dates, stale_threshold_days)
     # Coarse-tracking debts stay exempt: a high-churn card is only updated
     # statement to statement, and its balance still does not feed safe-to-spend.
     stale_debts = _stale_rows(
@@ -292,12 +334,24 @@ def build_dashboard_context(db: sqlite3.Connection, user_id: int) -> dict:
         if row["id"] not in incomplete_ids and row["next_due_date"] and row["next_due_date"] < today_iso
     ]
     bank_errors = [
-        row for row in bank_sync_repo.list_connections(db, user_id) if row["status"] == "error"
+        row for row in bank_sync_repo.list_connections(db, user_id)
+        if row["status"] == "error" or row["last_error"]
     ]
-    unmatched_bank_count = len(bank_sync_repo.list_unmatched_transactions(db, user_id))
+    unmatched_transactions = bank_sync_repo.list_unmatched_transactions(db, user_id)
+    pending_bank_transactions = [row for row in unmatched_transactions if row["pending"]]
+    unmatched_bank_count = sum(1 for row in unmatched_transactions if not row["pending"])
+    pending_spend_cents = sum(-row["amount_cents"] for row in pending_bank_transactions)
+    auto_apply_max_change_cents = int(
+        saved_settings.get(
+            "bank_sync_auto_apply_max_change_cents",
+            calc.DEFAULT_SETTINGS["bank_sync_auto_apply_max_change_cents"],
+        )
+    )
+    pending_reviews = _pending_balance_reviews(db, user_id, auto_apply_max_change_cents)
     needs_catchup = bool(
         overdue_bills or overdue_income or overdue_debts or incomplete_debts
-        or bank_errors or unmatched_bank_count or stale_debts
+        or bank_errors or unmatched_bank_count or pending_bank_transactions
+        or stale_debts or pending_reviews
     )
 
     paycheck = calc.next_paycheck(db, user_id, today)
@@ -339,8 +393,57 @@ def build_dashboard_context(db: sqlite3.Connection, user_id: int) -> dict:
         "rail_stale": bool(freshness["is_stale"] or stale_debts),
         "bank_errors": bank_errors,
         "unmatched_bank_count": unmatched_bank_count,
+        "pending_bank_transactions": pending_bank_transactions,
+        "pending_spend_cents": pending_spend_cents,
+        "pending_reviews": pending_reviews,
         "needs_catchup": needs_catchup,
+        "rail_accounts": accounts,
+        "protected_floor_cents": int(
+            saved_settings.get(
+                "protected_savings_floor_cents",
+                calc.DEFAULT_SETTINGS["protected_savings_floor_cents"],
+            )
+        ),
     }
+
+
+def _pending_balance_reviews(
+    db: sqlite3.Connection, user_id: int, threshold_cents: int
+) -> list[dict]:
+    """Unapplied bank balances, named for Today. A jump over the auto-apply
+    threshold is the usual reason a row is still sitting here."""
+    reviews = []
+    for staging in bank_sync_repo.list_unapplied_staging_for_user(db, user_id):
+        if staging["account_id"] is not None:
+            target = accounts_repo.get_account(db, user_id, staging["account_id"])
+            kind = "account"
+        elif staging["debt_id"] is not None:
+            target = debts_repo.get_debt(db, user_id, staging["debt_id"])
+            kind = "debt"
+        else:
+            continue
+        if target is None:
+            continue
+        delta = staging["synced_balance_cents"] - target["balance_cents"]
+        reviews.append({
+            "connection_id": staging["bank_connection_id"],
+            "connection_label": staging["connection_label"],
+            "name": target["name"],
+            "kind": kind,
+            "old_balance_cents": target["balance_cents"],
+            "synced_balance_cents": staging["synced_balance_cents"],
+            "delta_cents": delta,
+            "threshold_cents": threshold_cents,
+            "over_threshold": abs(delta) > threshold_cents,
+        })
+    return reviews
+
+
+@router.get("/today")
+def today_page():
+    """PWA shortcuts and push notifications point at /today. The dashboard itself
+    lives at /, so this is only a landing alias."""
+    return RedirectResponse(url="/", status_code=303)
 
 
 @router.get("/")

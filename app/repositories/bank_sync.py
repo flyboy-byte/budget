@@ -150,6 +150,21 @@ def list_unapplied_staging(conn: sqlite3.Connection, user_id: int, connection_id
     ).fetchall()
 
 
+def list_unapplied_staging_for_user(conn: sqlite3.Connection, user_id: int) -> list[sqlite3.Row]:
+    """Every not-yet-applied balance across every connection, with the link and
+    connection it belongs to, so Today can name the review without a second hop
+    through /bank."""
+    return conn.execute(
+        """SELECT s.*, l.bank_connection_id, l.account_id, l.debt_id, c.label AS connection_label
+           FROM bank_sync_staging s
+           JOIN bank_account_links l ON l.id = s.bank_account_link_id
+           JOIN bank_connections c ON c.id = l.bank_connection_id
+           WHERE s.user_id = ? AND s.applied = 0
+           ORDER BY s.synced_at DESC""",
+        (user_id,),
+    ).fetchall()
+
+
 def count_unapplied_staging(conn: sqlite3.Connection, user_id: int) -> int:
     """Total not-yet-applied staging rows across every connection for this user —
     used for the Money hub's "pending review" nudge, since an unattended cron sync
@@ -212,6 +227,47 @@ def create_transaction_staging_rows(
             ),
         )
     return newly_inserted
+
+
+def dismiss_missing_pending(
+    conn: sqlite3.Connection, user_id: int, link_id: int, seen_ids: set[str]
+) -> None:
+    """A pending charge that the bank no longer returns was either posted under a
+    new id or dropped. Leaving the old pending row unmatched would keep counting
+    a hold that is gone. Only unmatched pending rows are touched, and only after
+    a fetch that returned no connection warning."""
+    rows = conn.execute(
+        """SELECT id, sfin_transaction_id FROM bank_transaction_staging
+           WHERE user_id = ? AND bank_account_link_id = ? AND status = 'unmatched' AND pending = 1""",
+        (user_id, link_id),
+    ).fetchall()
+    for row in rows:
+        if row["sfin_transaction_id"] not in seen_ids:
+            conn.execute(
+                "UPDATE bank_transaction_staging SET status = 'dismissed' WHERE user_id = ? AND id = ?",
+                (user_id, row["id"]),
+            )
+
+
+def latest_applied_balance_dates(conn: sqlite3.Connection, user_id: int) -> dict[int, int]:
+    """Bank-side balance-date for each cash account, from the newest applied sync.
+
+    accounts.updated_at moves whenever a sync writes the same figure again, so it
+    cannot say whether the bank itself has refreshed. balance_date can.
+    """
+    rows = conn.execute(
+        """SELECT l.account_id, s.balance_date
+           FROM bank_sync_staging s
+           JOIN bank_account_links l ON l.id = s.bank_account_link_id
+           WHERE s.user_id = ? AND s.applied = 1 AND l.account_id IS NOT NULL
+             AND s.balance_date IS NOT NULL
+           ORDER BY s.id DESC""",
+        (user_id,),
+    ).fetchall()
+    dates = {}
+    for row in rows:
+        dates.setdefault(row["account_id"], row["balance_date"])
+    return dates
 
 
 def list_unmatched_transactions(conn: sqlite3.Connection, user_id: int) -> list[sqlite3.Row]:

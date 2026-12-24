@@ -3,6 +3,7 @@
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page">
+  <a class="page-back" href="/bank">Bank sync</a>
   <h1>Review — {{ connection.label }}</h1>
   <p class="text-muted mt-0 mb-4">
     Nothing has been applied yet. Pick which balances to update — the rest stay
@@ -12,27 +13,31 @@
   {% if rows %}
   <form method="post" action="/bank/{{ connection.id }}/apply">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th></th><th>Account</th><th class="num">Current</th><th class="num">Synced</th></tr>
-        </thead>
-        <tbody>
-          {% for row in rows %}
-            <tr>
-              <td><input type="checkbox" name="staging_id" value="{{ row.staging.id }}" checked></td>
-              <td>{{ row.target.name }} <span class="text-muted">({{ row.target_kind }})</span></td>
-              <td class="num">{{ row.old_balance_cents | money }}</td>
-              <td class="num">
-                {{ row.staging.synced_balance_cents | money }}
-                {% if row.staging.balance_date %}
-                  <br><small class="text-muted">as of {{ row.staging.balance_date | unixdate }}</small>
-                {% endif %}
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+    <div class="stale-row-list mb-4">
+      {% for row in rows %}
+        <label class="catchup-item">
+          <div>
+            <p class="catchup-item__title">
+              <input type="checkbox" name="staging_id" value="{{ row.staging.id }}" {% if not row.over_threshold %}checked{% endif %}>
+              {{ row.target.name }} <span class="text-muted">({{ row.target_kind }})</span>
+            </p>
+            <p class="catchup-item__meta">
+              Stored {{ row.old_balance_cents | money }} · bank says {{ row.staging.synced_balance_cents | money }}
+              {% if row.staging.balance_date %}
+                as of {{ row.staging.balance_date | unixdate }}
+              {% endif %}
+            </p>
+            {% if row.over_threshold %}
+            <p class="catchup-item__meta">This jump is over the {{ threshold_cents | money }} auto-apply limit, so it waited for you and starts unchecked.</p>
+            {% endif %}
+          </div>
+          <div class="catchup-item__actions">
+            <span class="review-delta{% if row.delta_cents < 0 %} review-delta--down{% elif row.delta_cents > 0 %} review-delta--up{% endif %}">
+              {{ '+' if row.delta_cents > 0 else '' }}{{ row.delta_cents | money }}
+            </span>
+          </div>
+        </label>
+      {% endfor %}
     </div>
     <div class="form-actions">
       <button class="btn" type="submit">Apply selected</button>

@@ -3,6 +3,7 @@
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page">
+  <a class="page-back" href="/more">More</a>
   <h1>Settings</h1>
 
   {% if saved %}<div class="alert alert--success">Saved.</div>{% endif %}
@@ -24,23 +25,22 @@
       <button class="btn" type="button" id="push-enable-btn">Enable notifications on this device</button>
       <p id="push-enable-status" class="text-muted"></p>
       {% if push_subscriptions %}
-      <div class="table-wrap">
-        <table>
-          <tbody>
-            {% for sub in push_subscriptions %}
-            <tr>
-              <td data-label="Subscribed">since {{ sub.created_at }}</td>
-              <td class="actions">
-                <form method="post" action="/settings/push/{{ sub.id }}/unsubscribe">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <button class="btn-link btn-link--danger" type="submit">Turn off</button>
-                </form>
-              </td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+      <ul class="manage-list">
+        {% for sub in push_subscriptions %}
+        <li class="manage-row">
+          <div class="manage-row__body">
+            <p class="manage-row__name">This device</p>
+            <p class="manage-row__meta">subscribed since {{ sub.created_at }}</p>
+          </div>
+          <div class="manage-row__side">
+            <form method="post" action="/settings/push/{{ sub.id }}/unsubscribe">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn-link btn-link--danger" type="submit">Turn off</button>
+            </form>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
       {% endif %}
     </div>
     <script>
@@ -212,12 +212,8 @@
       </div>
 
       <div class="field">
-        <label>
-          <input type="checkbox" id="bank_sync_use_available_balance" name="bank_sync_use_available_balance"
-                 value="1" {% if values.bank_sync_use_available_balance == "1" %}checked{% endif %}>
-          Use bank's available balance instead of ledger balance
-        </label>
-        <small>This dropdown/toggle changes your "cash on hand" by calculating SimpleFIN's output a different way. Off (default): balances come from your bank's posted/ledger total, same as always. On: for accounts (not debts/loans), balances come from your bank's "available" total instead, which subtracts pending holds/charges your bank hasn't posted yet — so it can be a bit lower (or, for overdrafts, more negative) than the ledger total. Only takes effect on the next sync.</small>
+        <p class="form-title">Bank cash</p>
+        <small>Cash accounts sync to the lower of the bank's posted balance and its available balance. A pending charge reduces cash. A pending deposit does not raise it. Loans and cards still use the posted amount owed. This takes effect on the next sync.</small>
       </div>
 
       <div class="field">
@@ -354,47 +350,46 @@
   <div class="card">
     <h2 class="mt-0">Manage users</h2>
     <p><small>Account administration only — active status, admin status, and password resets. No admin can see another user's financial data.</small></p>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th>Username</th><th>Status</th><th>Admin</th><th>Last active</th><th></th></tr>
-        </thead>
-        <tbody>
-          {% for u in all_users %}
-          <tr>
-            <td data-label="Username">{{ u.username }}{% if u.id == current_user_id %} <span class="badge badge--safe">you</span>{% endif %}</td>
-            <td data-label="Status">{{ "Active" if u.is_active else "Deactivated" }}</td>
-            <td data-label="Admin">{{ "Yes" if u.is_admin else "No" }}</td>
-            <td data-label="Last active">{{ u.last_seen_at or "never" }}</td>
-            <td class="actions">
-              {% if u.id != current_user_id %}
-              <form method="post" action="/settings/users/{{ u.id }}/toggle-active" class="inline-form">
+    <ul class="manage-list">
+      {% for u in all_users %}
+      <li class="manage-row">
+        <div class="manage-row__body">
+          <p class="manage-row__name">{{ u.username }}{% if u.id == current_user_id %} <span class="badge badge--safe">you</span>{% endif %}</p>
+          <p class="manage-row__meta">
+            {{ "Active" if u.is_active else "Deactivated" }}
+            · {{ "admin" if u.is_admin else "not admin" }}
+            · last active {{ u.last_seen_at or "never" }}
+          </p>
+        </div>
+        <div class="manage-row__side">
+          {% if u.id != current_user_id %}
+          <div class="manage-row__actions">
+            <form method="post" action="/settings/users/{{ u.id }}/toggle-active" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn-link" type="submit">{{ "Deactivate" if u.is_active else "Reactivate" }}</button>
+            </form>
+            <form method="post" action="/settings/users/{{ u.id }}/toggle-admin" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn-link" type="submit">{{ "Remove admin" if u.is_admin else "Make admin" }}</button>
+            </form>
+            <details class="inline-form">
+              <summary class="btn-link">Reset password</summary>
+              <form method="post" action="/settings/users/{{ u.id }}/reset-password">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button class="btn-link" type="submit">{{ "Deactivate" if u.is_active else "Reactivate" }}</button>
+                <input type="password" name="new_password" minlength="8" required placeholder="New password">
+                <button class="btn btn--small" type="submit">Set</button>
               </form>
-              <form method="post" action="/settings/users/{{ u.id }}/toggle-admin" class="inline-form">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button class="btn-link" type="submit">{{ "Remove admin" if u.is_admin else "Make admin" }}</button>
-              </form>
-              <details class="inline-form">
-                <summary class="btn-link">Reset password</summary>
-                <form method="post" action="/settings/users/{{ u.id }}/reset-password">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <input type="password" name="new_password" minlength="8" required placeholder="New password">
-                  <button class="btn btn--small" type="submit">Set</button>
-                </form>
-              </details>
-              <form method="post" action="/settings/users/{{ u.id }}/reset-totp" class="inline-form">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button class="btn-link btn-link--danger" type="submit">Reset 2FA</button>
-              </form>
-              {% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+            </details>
+            <form method="post" action="/settings/users/{{ u.id }}/reset-totp" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn-link btn-link--danger" type="submit">Reset 2FA</button>
+            </form>
+          </div>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
   </div>
   {% endif %}
 
@@ -408,29 +403,27 @@
       </form>
       {% endif %}
     </div>
-    <div class="table-wrap">
-      <table>
-        <tbody>
-          {% for session in sessions %}
-          <tr>
-            <td data-label="Device">
-              {{ session.description }}
-              {% if session.is_current %}<span class="badge badge--safe">this device</span>{% endif %}
-            </td>
-            <td data-label="Last active">last active {{ session.last_seen_at }}</td>
-            <td class="actions">
-              {% if not session.is_current %}
-              <form method="post" action="/settings/sessions/{{ session.id }}/revoke">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button class="btn-link btn-link--danger" type="submit">Log out</button>
-              </form>
-              {% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    <ul class="manage-list">
+      {% for session in sessions %}
+      <li class="manage-row">
+        <div class="manage-row__body">
+          <p class="manage-row__name">
+            {{ session.description }}
+            {% if session.is_current %}<span class="badge badge--safe">this device</span>{% endif %}
+          </p>
+          <p class="manage-row__meta">last active {{ session.last_seen_at }}</p>
+        </div>
+        <div class="manage-row__side">
+          {% if not session.is_current %}
+          <form method="post" action="/settings/sessions/{{ session.id }}/revoke">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn-link btn-link--danger" type="submit">Log out</button>
+          </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
   </div>
 
 </main>

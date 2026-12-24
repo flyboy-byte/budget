@@ -51,7 +51,6 @@ def _saved_display_values(db: sqlite3.Connection, user_id: int) -> dict:
         "forecast_income_confidence": raw["forecast_income_confidence"],
         "timezone": raw["timezone"],
         "bank_sync_cooldown_minutes": raw["bank_sync_cooldown_minutes"],
-        "bank_sync_use_available_balance": raw["bank_sync_use_available_balance"],
         "bank_sync_auto_apply": raw["bank_sync_auto_apply"],
         "bank_sync_auto_apply_max_change": cents_to_input_value(int(raw["bank_sync_auto_apply_max_change_cents"])),
         "digest_email": raw["digest_email"],
@@ -219,7 +218,6 @@ def settings_submit(
     forecast_income_confidence: str = Form(...),
     timezone: str = Form("UTC"),
     bank_sync_cooldown_minutes: str = Form("360"),
-    bank_sync_use_available_balance: str = Form(None),
     bank_sync_auto_apply: str = Form(None),
     bank_sync_auto_apply_max_change: str = Form("250.00"),
     user_id: int = Depends(get_current_user_id),
@@ -234,7 +232,6 @@ def settings_submit(
         "forecast_income_confidence": forecast_income_confidence,
         "timezone": timezone,
         "bank_sync_cooldown_minutes": bank_sync_cooldown_minutes,
-        "bank_sync_use_available_balance": "1" if bank_sync_use_available_balance else "0",
         "bank_sync_auto_apply": "1" if bank_sync_auto_apply else "0",
         "bank_sync_auto_apply_max_change": bank_sync_auto_apply_max_change,
     }
@@ -292,7 +289,6 @@ def settings_submit(
     repo.upsert(db, user_id, "forecast_income_confidence", forecast_income_confidence)
     repo.upsert(db, user_id, "timezone", timezone)
     repo.upsert(db, user_id, "bank_sync_cooldown_minutes", str(cooldown_minutes))
-    repo.upsert(db, user_id, "bank_sync_use_available_balance", submitted_values["bank_sync_use_available_balance"])
     repo.upsert(db, user_id, "bank_sync_auto_apply", submitted_values["bank_sync_auto_apply"])
     repo.upsert(db, user_id, "bank_sync_auto_apply_max_change_cents", str(auto_apply_max_change_cents))
     db.commit()

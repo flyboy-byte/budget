@@ -60,7 +60,7 @@ def _try_auto_apply(conn, user_id: int, link, staging_id: int, new_balance_cents
     """See app/routers/bank.py::_try_auto_apply -- same logic, duplicated rather
     than shared because this script and the FastAPI route already diverge on how
     they get a DB connection; matches this codebase's existing pattern for the
-    available-balance logic just above, which duplicates for the same reason."""
+    cash-balance logic just above, which duplicates for the same reason."""
     if link["debt_id"] is not None:
         target = debts_repo.get_debt(conn, user_id, link["debt_id"])
     else:
@@ -115,9 +115,6 @@ def sync_connection(conn, user_id: int, connection_row, threshold_cents: int) ->
             return f"error ({retry_exc})", large_transactions
 
     saved_settings = settings_repo.get_all(conn, user_id)
-    use_available_balance = saved_settings.get(
-        "bank_sync_use_available_balance", DEFAULT_SETTINGS["bank_sync_use_available_balance"]
-    ) == "1"
     auto_apply = saved_settings.get(
         "bank_sync_auto_apply", DEFAULT_SETTINGS["bank_sync_auto_apply"]
     ) == "1"
@@ -136,16 +133,23 @@ def sync_connection(conn, user_id: int, connection_row, threshold_cents: int) ->
             balance_cents = sfin_account["balance_cents"]
             if link["debt_id"] is not None:
                 balance_cents = bank_sync_service.normalize_debt_balance_cents(balance_cents)
-            elif use_available_balance and sfin_account.get("available_balance_cents") is not None:
-                balance_cents = sfin_account["available_balance_cents"]
+            else:
+                balance_cents = bank_sync_service.cash_balance_cents(
+                    balance_cents, sfin_account.get("available_balance_cents")
+                )
             staging_id = repo.create_staging_row(conn, user_id, link_id, balance_cents, sfin_account.get("balance_date"))
             if auto_apply:
                 _try_auto_apply(conn, user_id, link, staging_id, balance_cents, auto_apply_max_change_cents)
             staged += 1
-        if link["account_id"] is not None:
+        if link["account_id"] is not None or link["debt_id"] is not None:
+            txns = sfin_account.get("transactions", [])
             new_transactions = repo.create_transaction_staging_rows(
-                conn, user_id, link_id, sfin_account.get("transactions", [])
+                conn, user_id, link_id, txns
             )
+            if not fetch_result.errors:
+                repo.dismiss_missing_pending(
+                    conn, user_id, link_id, {txn["sfin_transaction_id"] for txn in txns}
+                )
             for txn in new_transactions:
                 if abs(txn["amount_cents"]) >= threshold_cents:
                     large_transactions.append(txn)

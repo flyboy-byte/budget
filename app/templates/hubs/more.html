@@ -25,5 +25,12 @@
       <p class="hub-card__desc">Reserved-cash window, savings floor, timezone, active sessions</p>
     </a>
   </div>
+
+  {% if csrf_token %}
+  <form class="mt-4" method="post" action="/logout">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn btn--secondary" type="submit">Log out</button>
+  </form>
+  {% endif %}
 </main>
 {% endblock %}

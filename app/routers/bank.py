@@ -109,6 +109,13 @@ def _is_stale(conn_row: sqlite3.Row, cooldown: timedelta) -> bool:
     return datetime.now(timezone.utc) - last_synced > cooldown * 2
 
 
+def _first_pending_review_connection_id(db: sqlite3.Connection, user_id: int) -> int | None:
+    rows = repo.list_unapplied_staging_for_user(db, user_id)
+    if not rows:
+        return None
+    return rows[0]["bank_connection_id"]
+
+
 def _connections_context(db: sqlite3.Connection, user_id: int) -> list[dict]:
     cooldown = _sync_cooldown(db, user_id)
     result = []
@@ -141,6 +148,8 @@ def list_connections(
             "accounts": accounts_repo.list_accounts(db, user_id),
             "debts": debts_repo.list_debts(db, user_id),
             "unmatched_transaction_count": len(repo.list_unmatched_transactions(db, user_id)),
+            "pending_review_count": repo.count_unapplied_staging(db, user_id),
+            "pending_review_connection_id": _first_pending_review_connection_id(db, user_id),
             "csrf_token": csrf_token,
         },
     )
@@ -234,9 +243,6 @@ def sync_connection(
         return RedirectResponse(url="/bank", status_code=status.HTTP_303_SEE_OTHER)
 
     saved_settings = settings_repo.get_all(db, user_id)
-    use_available_balance = saved_settings.get(
-        "bank_sync_use_available_balance", DEFAULT_SETTINGS["bank_sync_use_available_balance"]
-    ) == "1"
     auto_apply = saved_settings.get(
         "bank_sync_auto_apply", DEFAULT_SETTINGS["bank_sync_auto_apply"]
     ) == "1"
@@ -253,19 +259,23 @@ def sync_connection(
             balance_cents = sfin_account["balance_cents"]
             if link["debt_id"] is not None:
                 balance_cents = bank_sync_service.normalize_debt_balance_cents(balance_cents)
-            elif use_available_balance and sfin_account.get("available_balance_cents") is not None:
-                # Only for account (asset) links, never debt links — SimpleFIN doesn't
-                # populate available-balance meaningfully for loan/credit products
-                # (confirmed 2026-08-05: comes back as 0.00 regardless of real balance).
-                balance_cents = sfin_account["available_balance_cents"]
+            else:
+                # Cash uses the lower of posted and available, so a pending charge
+                # already reduces what the bank says is spendable. Debt links stay
+                # on posted balance: SimpleFIN returns 0.00 available for loans.
+                balance_cents = bank_sync_service.cash_balance_cents(
+                    balance_cents, sfin_account.get("available_balance_cents")
+                )
             staging_id = repo.create_staging_row(db, user_id, link_id, balance_cents, sfin_account.get("balance_date"))
             if auto_apply:
                 _try_auto_apply(db, user_id, link, staging_id, balance_cents, auto_apply_max_change_cents)
-        if link["account_id"] is not None:
-            # Transaction import only makes sense for cash accounts — a debt-linked
-            # (credit card/loan) account's statement lines are a different, higher-
-            # volume matching problem, out of scope for this feature.
-            repo.create_transaction_staging_rows(db, user_id, link_id, sfin_account.get("transactions", []))
+        if link["account_id"] is not None or link["debt_id"] is not None:
+            txns = sfin_account.get("transactions", [])
+            repo.create_transaction_staging_rows(db, user_id, link_id, txns)
+            if not fetch_result.errors:
+                repo.dismiss_missing_pending(
+                    db, user_id, link_id, {txn["sfin_transaction_id"] for txn in txns}
+                )
 
     warning = bank_sync_service.summarize_errors(fetch_result.errors)
     repo.mark_synced(db, user_id, connection_id, _now_iso(), warning)
@@ -286,6 +296,13 @@ def review_sync(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
 
     staging_rows = repo.list_unapplied_staging(db, user_id, connection_id)
+    saved_settings = settings_repo.get_all(db, user_id)
+    threshold_cents = int(
+        saved_settings.get(
+            "bank_sync_auto_apply_max_change_cents",
+            DEFAULT_SETTINGS["bank_sync_auto_apply_max_change_cents"],
+        )
+    )
     rows = []
     for staging in staging_rows:
         link = repo.get_link(db, user_id, staging["bank_account_link_id"])
@@ -302,18 +319,26 @@ def review_sync(
             target_kind = None
         if target is None:
             continue
+        delta_cents = staging["synced_balance_cents"] - target["balance_cents"]
         rows.append({
             "staging": staging,
             "link": link,
             "target": target,
             "target_kind": target_kind,
             "old_balance_cents": target["balance_cents"],
+            "delta_cents": delta_cents,
+            "over_threshold": abs(delta_cents) > threshold_cents,
         })
 
     return templates.TemplateResponse(
         request,
         "bank/review.html",
-        {"connection": connection, "rows": rows, "csrf_token": csrf_token},
+        {
+            "connection": connection,
+            "rows": rows,
+            "csrf_token": csrf_token,
+            "threshold_cents": threshold_cents,
+        },
     )
 
 

@@ -1,6 +1,7 @@
 <nav class="nav">
   <div class="nav__inner">
-    <a class="nav__link {% if request.url.path == '/' %}nav__link--active{% endif %}" href="/">
+    <a class="nav__brand" href="/">Budget</a>
+    <a class="nav__link {% if request.url.path == '/' or request.url.path == '/today' %}nav__link--active{% endif %}" href="/">
       <svg class="nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M3 11l9-8 9 8" />
         <path d="M5 10v10a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V10" />
@@ -29,5 +30,11 @@
       </svg>
       <span class="nav__label">More</span>
     </a>
+    {% if csrf_token %}
+    <form class="nav__logout" method="post" action="/logout">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn btn--secondary btn--small" type="submit">Log out</button>
+    </form>
+    {% endif %}
   </div>
 </nav>

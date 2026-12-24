@@ -48,22 +48,35 @@ def _require_allowed_host(url: str) -> None:
         raise SimpleFinError(f"Refusing to contact untrusted host: {parsed.host!r}")
 
 
-def _redirect_target(current_url: str, location: str, start_date: int | None) -> str:
+def _redirect_target(
+    current_url: str,
+    location: str,
+    start_date: int | None,
+    *,
+    pending: bool = True,
+) -> str:
     """Resolve a bridge redirect and refuse anything off the allowlist.
 
     Redirects are followed by hand, with follow_redirects left off, so a Location
     header cannot send the Access URL's credentials to a host we did not already
-    agree to contact. A deep-scan start-date is kept if the redirect drops it.
+    agree to contact. A deep-scan start-date and the pending flag are kept if the
+    redirect drops them. SimpleFIN omits pending transactions unless pending=1 is
+    present, and some bridges treat the parameter's mere presence as the request,
+    so the flag is restored as pending=1 rather than copied from a dropped query.
     """
     target = urljoin(current_url, location)
     _require_allowed_host(target)
-    if start_date is None:
-        return target
     parsed = urlparse(target)
     query = dict(parse_qsl(parsed.query, keep_blank_values=True))
-    if "start-date" in query:
+    changed = False
+    if start_date is not None and "start-date" not in query:
+        query["start-date"] = str(start_date)
+        changed = True
+    if pending and query.get("pending") != "1":
+        query["pending"] = "1"
+        changed = True
+    if not changed:
         return target
-    query["start-date"] = str(start_date)
     target = urlunparse(parsed._replace(query=urlencode(query)))
     _require_allowed_host(target)
     return target
@@ -114,13 +127,60 @@ class FetchResult(NamedTuple):
     errors: list[dict]
 
 
-def summarize_errors(errors: list[dict]) -> str | None:
+def summarize_errors(errors: list) -> str | None:
     """Turns SimpleFIN's per-account errlist into one display string, or None if
     there were no errors. Shared by the UI sync route and the cron script so the
-    two can't drift on how a partial-failure warning reads."""
+    two can't drift on how a partial-failure warning reads. A bridge may still
+    send the older `errors` list of plain strings; those are kept as the message."""
     if not errors:
         return None
-    return "; ".join(e.get("msg") or e.get("code") or "unknown error" for e in errors)
+    parts = []
+    for error in errors:
+        if isinstance(error, str):
+            parts.append(error)
+        else:
+            parts.append(error.get("msg") or error.get("code") or "unknown error")
+    return "; ".join(parts)
+
+
+def cash_balance_cents(posted_cents: int, available_cents: int | None) -> int:
+    """Cash an account can actually support right now.
+
+    Posted balance ignores holds the bank has already taken. Available balance
+    includes those holds, and can also rise above posted when a deposit has not
+    posted yet. Safe-to-spend uses the lower of the two, so a pending charge
+    reduces cash and a pending deposit does not inflate it. A zero available
+    balance beside a non-zero posted balance is treated as missing: some
+    institutions return 0.00 when they do not compute available at all.
+    """
+    if available_cents is None:
+        return posted_cents
+    if available_cents == 0 and posted_cents != 0:
+        return posted_cents
+    return min(posted_cents, available_cents)
+
+
+def normalize_fetch_errors(payload: dict) -> list[dict]:
+    """Prefer SimpleFIN v2 `errlist`, and keep the deprecated `errors` strings.
+
+    The live UMB bridge still returns warnings only in `errors`, including
+    'Auth required'. Dropping that list made a connection that had stopped
+    refreshing look healthy.
+    """
+    errors = []
+    for entry in payload.get("errlist") or []:
+        if isinstance(entry, dict):
+            errors.append(entry)
+        elif isinstance(entry, str):
+            errors.append({"msg": entry})
+    if errors:
+        return errors
+    for entry in payload.get("errors") or []:
+        if isinstance(entry, dict):
+            errors.append(entry)
+        elif isinstance(entry, str):
+            errors.append({"msg": entry})
+    return errors
 
 
 def within_auto_apply_threshold(old_balance_cents: int, new_balance_cents: int, max_change_cents: int) -> bool:
@@ -132,8 +192,7 @@ def within_auto_apply_threshold(old_balance_cents: int, new_balance_cents: int, 
     ever prompted the user to go apply it, so accounts.balance_cents (and therefore
     safe-to-spend) sat frozen for 9 days despite the sync itself working. Auto-apply
     is opt-in (bank_sync_auto_apply setting, default off) specifically BECAUSE
-    this changes the core cash-on-hand number, same reasoning as
-    bank_sync_use_available_balance. The threshold exists to keep a single bad
+    this changes the core cash-on-hand number. The threshold exists to keep a single bad
     SimpleFIN read (a stale cache, a mis-parsed value) from silently overwriting a
     real balance with garbage -- a jump bigger than the threshold still falls back
     to the existing manual-review path instead of applying blind."""
@@ -152,15 +211,36 @@ def normalize_debt_balance_cents(balance_cents: int) -> int:
     return abs(balance_cents)
 
 
+def _transaction_date(raw: dict) -> str | None:
+    """Pending transactions often arrive with posted=0. Use transacted_at then,
+    and only fall back to today when the bank sent neither a real posted time
+    nor a transaction time."""
+    pending = bool(raw.get("pending", False))
+    posted = raw.get("posted")
+    transacted = raw.get("transacted_at")
+    stamp = None
+    if isinstance(posted, (int, float)) and posted > 0:
+        stamp = posted
+    elif isinstance(transacted, (int, float)) and transacted > 0:
+        stamp = transacted
+    elif pending:
+        return datetime.now(timezone.utc).date().isoformat()
+    if stamp is None:
+        return None
+    return datetime.fromtimestamp(stamp, tz=timezone.utc).date().isoformat()
+
+
 def _parse_transactions(raw_transactions: list[dict]) -> list[dict]:
     """Only outflows (negative amount) are kept — bank transaction import only
     exists to match against obligations/committed purchases, which are always
     money leaving the account; deposits/refunds have nothing to match against.
-    A malformed or missing amount/id/posted-date skips that one transaction,
-    same non-fatal-skip pattern as a malformed account balance."""
+    A malformed or missing amount/id skips that one transaction, same
+    non-fatal-skip pattern as a malformed account balance. Pending rows are
+    kept: SimpleFIN sends them only when the request asked for pending=1, and
+    their posted timestamp is often 0."""
     transactions = []
     for raw in raw_transactions:
-        if not raw.get("id") or raw.get("posted") is None:
+        if not raw.get("id"):
             continue
         try:
             amount_cents = _parse_balance_cents(raw["amount"])
@@ -168,7 +248,9 @@ def _parse_transactions(raw_transactions: list[dict]) -> list[dict]:
             continue
         if amount_cents >= 0:
             continue
-        posted_date = datetime.fromtimestamp(raw["posted"], tz=timezone.utc).date().isoformat()
+        posted_date = _transaction_date(raw)
+        if posted_date is None:
+            continue
         transactions.append({
             "sfin_transaction_id": raw["id"],
             "posted_date": posted_date,
@@ -203,6 +285,9 @@ def fetch_accounts(
     just becomes None rather than skipping the whole account (unlike `balance`,
     it's never the only balance signal available).
 
+    Pending transactions are omitted by SimpleFIN unless the request includes
+    `pending=1`. They are requested on every fetch.
+
     `timeout` overrides the default 100s. The bridge may hold the request for about
     80 seconds and then return a redirect to the same accounts URL; the follow-up
     attaches to the job already started. Redirects are followed only onto the
@@ -217,7 +302,9 @@ def fetch_accounts(
     _require_allowed_host(access_url)
     url = httpx.URL(access_url)
     auth = httpx.BasicAuth(url.username, url.password) if url.username else None
-    params = {"start-date": str(start_date)} if start_date is not None else None
+    params = {"pending": "1"}
+    if start_date is not None:
+        params["start-date"] = str(start_date)
 
     request_url = f"{access_url.rstrip('/')}/accounts"
     with httpx.Client(transport=transport, timeout=timeout or _TIMEOUT, follow_redirects=False) as client:
@@ -232,7 +319,7 @@ def fetch_accounts(
             location = response.headers.get("location")
             if not location or hop == _MAX_ACCOUNT_REDIRECTS:
                 raise SimpleFinError(f"Fetching accounts failed ({response.status_code})")
-            request_url = _redirect_target(str(response.url), location, start_date)
+            request_url = _redirect_target(str(response.url), location, start_date, pending=True)
             params = None
         else:
             raise SimpleFinError("Fetching accounts failed (too many redirects)")
@@ -272,4 +359,4 @@ def fetch_accounts(
             "balance_date": raw.get("balance-date"),
             "transactions": _parse_transactions(raw.get("transactions", [])),
         })
-    return FetchResult(accounts=accounts, errors=payload.get("errlist", []))
+    return FetchResult(accounts=accounts, errors=normalize_fetch_errors(payload))

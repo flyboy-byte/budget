@@ -3,6 +3,7 @@
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page">
+  <a class="page-back" href="/more">More</a>
   <h1>Forecast / What-if</h1>
   <p class="text-muted mt-0 mb-4">
     Nothing here is ever saved. Add a hypothetical item below to see how it would move
@@ -17,40 +18,28 @@
   {% if submitted %}
   <section class="card">
     <h2 class="mt-0">With this hypothetical item</h2>
-    <table>
-      <tbody>
-        <tr>
-          <td>Safe to spend</td>
-          <td class="num">
-            {{ result.hypothetical.safe_to_spend_cents | money }}
-            <span class="{{ 'text-bad' if result.delta.safe_to_spend_cents < 0 else 'text-good' }}">({{ result.delta.safe_to_spend_cents | money }})</span>
-          </td>
-        </tr>
-        <tr>
-          <td>Reserved cash</td>
-          <td class="num">
-            {{ result.hypothetical.reserved_cash_cents | money }}
-            <span class="text-muted">({{ result.delta.reserved_cash_cents | money }})</span>
-          </td>
-        </tr>
-        <tr>
-          <td>Forecast position</td>
-          <td class="num">
-            {{ result.hypothetical.forecast_position_cents | money }}
-            <span class="{{ 'text-bad' if result.delta.forecast_position_cents < 0 else 'text-good' }}">({{ result.delta.forecast_position_cents | money }})</span>
-          </td>
-        </tr>
-        <tr>
-          <td>Total debt</td>
-          <td class="num">
-            {{ result.hypothetical.total_debt_cents | money }}
-            <span class="text-muted">({{ result.delta.total_debt_cents | money }})</span>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div class="money-stack">
+      <div class="money-stack__item">
+        <p class="money-stack__label">Safe to spend</p>
+        <p class="money-stack__value">{{ result.hypothetical.safe_to_spend_cents | money }}</p>
+        <p class="forecast-delta {{ 'text-bad' if result.delta.safe_to_spend_cents < 0 else 'text-good' }}">{{ result.delta.safe_to_spend_cents | money }}</p>
+      </div>
+      <div class="money-stack__item">
+        <p class="money-stack__label">Reserved cash</p>
+        <p class="money-stack__value">{{ result.hypothetical.reserved_cash_cents | money }}</p>
+        <p class="forecast-delta text-muted">{{ result.delta.reserved_cash_cents | money }}</p>
+      </div>
+      <div class="money-stack__item">
+        <p class="money-stack__label">Forecast position</p>
+        <p class="money-stack__value">{{ result.hypothetical.forecast_position_cents | money }}</p>
+        <p class="forecast-delta {{ 'text-bad' if result.delta.forecast_position_cents < 0 else 'text-good' }}">{{ result.delta.forecast_position_cents | money }}</p>
+      </div>
+    </div>
+    <p class="hero-stat__note">Total debt {{ result.hypothetical.total_debt_cents | money }}
+      <span class="text-muted">({{ result.delta.total_debt_cents | money }})</span>
+    </p>
     <p class="confirm-link">
-      <a href="{{ confirm_url }}">Add this for real &rarr;</a>
+      <a class="btn btn--small" href="{{ confirm_url }}">Add this for real</a>
     </p>
   </section>
   {% endif %}

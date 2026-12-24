@@ -540,5 +540,44 @@ The headline had been marked stale for 103 days on the production copy because
 two debt balances had not been touched since September, even though checking and
 savings had synced on 2026-12-21. Debt balances do not feed safe-to-spend, so
 the Stale badge now follows account balances only. Old debt balances still show
-up on Needs you and dim the rail. `calc.py` was not changed. Not deployed in
-this pass.
+up on Needs you and dim the rail. `calc.py` was not changed. Deployed the same
+day as `61f4ebe`.
+
+## Daily instrument pass (2026-12-24)
+
+The catch-up work left the same dense admin layout in place. Today still buried
+the number under a wall of tiny links, Money was only a page of cards, a phone
+browser had no bottom tabs unless the PWA was installed, and the Discover
+balance waiting for review never appeared on Today. PWA shortcuts and push
+notifications already pointed at `/today`, which had no GET handler.
+
+This pass keeps the dark-only shell and the six open quick actions, and rebuilds
+the daily screens around the cash number. The hero now shows cash, reserved, and
+the shortfall beside safe-to-spend. Needs you uses real action rows, and a
+pending bank balance names the stored figure, the bank figure, and the jump.
+Money and Activity list the actual rows instead of only linking onward. The
+review screen shows the change and says when a jump was over the auto-apply
+limit. `/today` redirects to the dashboard. `calc.py` was not changed. Not
+deployed in this pass.
+
+## Bank truth for pending spend (2026-12-24)
+
+The daily screens still could not answer "I spent a lot in the last day or two
+and it is still pending." A live read of the UMB connection showed why the
+number stayed frozen even after a sync that looked successful. The client never
+asked for pending transactions. Available balance was an off-by-default toggle,
+and production had it off. The bridge warning lived in SimpleFIN's deprecated
+`errors` list, which the client ignored, so Today kept calling the connection
+healthy. Checking's bank `balance-date` was 2026-11-04, while each sync rewrote
+`accounts.updated_at`, so the headline did not look stale. The same read also
+returned `Auth required` and zero transactions, so pending charges cannot appear
+until that connection is re-authenticated.
+
+This pass asks for `pending=1`, keeps pending rows whose posted time is 0, and
+syncs cash to the lower of posted and available. A zero available balance beside
+a real posted balance is treated as missing, which is what loans already
+returned. Debt links stay on posted amount owed. A warned fetch does not dismiss
+pending rows, because an auth failure can return an empty list. Today, Money,
+and the digest now show an active connection's warning, age linked cash from the
+bank's own balance-date, and list pending charges. The available-balance toggle
+is gone. `calc.py` was not changed. Not deployed in this pass.

@@ -188,6 +188,8 @@ def test_list_does_not_flag_a_fully_specified_debt(client):
     response = client.get("/debts")
     assert "Fully Specified" in response.text
     assert "Incomplete" not in response.text
+    assert "manage-row" in response.text
+    assert "min $25.00" in response.text
 
 
 def test_update_debt(client, db, user_id):

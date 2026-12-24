@@ -6,9 +6,11 @@ import pytest
 from app.services.bank_sync import (
     SimpleFinError,
     SimpleFinRevoked,
+    cash_balance_cents,
     claim_setup_token,
     fetch_accounts,
     normalize_debt_balance_cents,
+    normalize_fetch_errors,
     summarize_errors,
     within_auto_apply_threshold,
 )
@@ -96,6 +98,7 @@ def test_fetch_accounts_parses_balance_to_cents_and_sends_basic_auth():
         scheme, _, encoded = auth_header.partition(" ")
         assert scheme == "Basic"
         assert base64.b64decode(encoded).decode() == "mykey:mysecret"
+        assert request.url.params["pending"] == "1"
         return httpx.Response(200, json=_ACCOUNTS_RESPONSE)
 
     result = fetch_accounts(access_url, transport=_mock_client(handler))
@@ -186,6 +189,39 @@ def test_summarize_errors_joins_messages():
     assert summarize_errors(errors) == "Savings unavailable; RATE-LIMITED"
 
 
+def test_summarize_errors_keeps_plain_strings():
+    assert summarize_errors(["Auth required"]) == "Auth required"
+
+
+def test_normalize_fetch_errors_keeps_deprecated_errors_strings():
+    payload = {
+        "accounts": [],
+        "errors": ["Connection to UMB Bank  may need attention. Auth required"],
+    }
+    assert normalize_fetch_errors(payload) == [
+        {"msg": "Connection to UMB Bank  may need attention. Auth required"}
+    ]
+
+
+def test_normalize_fetch_errors_prefers_errlist():
+    payload = {
+        "errlist": [{"code": "ACCT", "msg": "Savings unavailable"}],
+        "errors": ["ignored because errlist is present"],
+    }
+    assert normalize_fetch_errors(payload) == [{"code": "ACCT", "msg": "Savings unavailable"}]
+
+
+def test_cash_balance_cents_uses_the_lower_figure():
+    assert cash_balance_cents(81709, 59711) == 59711
+    assert cash_balance_cents(13219, 16148) == 13219
+
+
+def test_cash_balance_cents_treats_zero_available_beside_posted_as_missing():
+    assert cash_balance_cents(13219, 0) == 13219
+    assert cash_balance_cents(0, 0) == 0
+    assert cash_balance_cents(13219, None) == 13219
+
+
 # ----- normalize_debt_balance_cents -----
 
 def test_normalize_debt_balance_cents_flips_negative_to_positive():
@@ -262,6 +298,13 @@ def test_parse_transactions_skips_malformed_entries():
 def test_parse_transactions_carries_pending_flag():
     raw = [{"id": "t1", "posted": 1751990400, "amount": "-10.00", "pending": True}]
     parsed = _parse_transactions(raw)
+    assert parsed[0]["pending"] is True
+
+
+def test_parse_transactions_uses_transacted_at_when_pending_has_no_posted_time():
+    raw = [{"id": "t1", "posted": 0, "transacted_at": 1751990400, "amount": "-10.00", "pending": True}]
+    parsed = _parse_transactions(raw)
+    assert parsed[0]["posted_date"] == "2025-07-08"
     assert parsed[0]["pending"] is True
 
 
@@ -369,3 +412,29 @@ def test_fetch_accounts_keeps_start_date_when_redirect_drops_it():
         start_date=1700000000,
     )
     assert seen == ["1700000000", "1700000000"]
+
+
+def test_fetch_accounts_keeps_pending_when_redirect_drops_it():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.params.get("pending"))
+        if len(seen) == 1:
+            return httpx.Response(307, headers={"location": "/simplefin/accounts"})
+        return httpx.Response(200, json={"accounts": [], "errlist": []})
+
+    fetch_accounts("https://key:secret@bridge.simplefin.org/simplefin", transport=_mock_client(handler))
+    assert seen == ["1", "1"]
+
+
+def test_fetch_accounts_surfaces_deprecated_errors():
+    payload = {
+        "accounts": [{"id": "acc-1", "name": "Checking", "balance": "100.00"}],
+        "errors": ["Connection to UMB Bank  may need attention. Auth required"],
+    }
+
+    def handler(request):
+        return httpx.Response(200, json=payload)
+
+    result = fetch_accounts("https://key:secret@bridge.simplefin.org", transport=_mock_client(handler))
+    assert result.errors == [{"msg": "Connection to UMB Bank  may need attention. Auth required"}]

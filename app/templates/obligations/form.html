@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}{{ "Edit" if obligation else "New" }} Obligation — Budget{% endblock %}
+{% block title %}{{ "Edit" if obligation else "New" }} Bill — Budget{% endblock %}
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page page--narrow">
-  <h1>{{ "Edit" if obligation else "New" }} Obligation</h1>
+  <a class="page-back" href="/obligations">Bills</a>
+  <h1>{{ "Edit" if obligation else "New" }} Bill</h1>
   <div class="card">
     <form method="post" action="{{ action }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

@@ -2,36 +2,114 @@
 {% block title %}Money — Budget{% endblock %}
 {% block body %}
 {% include "partials/nav.html" %}
-<main class="page">
+<main class="page page--wide">
   <h1>Money</h1>
   <p class="text-muted mt-0 mb-4">What you have, and what you owe.</p>
 
-  <div class="hub-grid">
-    <a class="hub-card" href="/accounts">
-      <p class="hub-card__title">Accounts</p>
-      <p class="hub-card__stat">
-        {{ account_count }} active · {{ cash_on_hand_cents | money }} on hand
-        {% if stale_account_count %}
-          <span class="badge badge--warning">{{ stale_account_count }} not updated in a while</span>
-        {% endif %}
-      </p>
-      <p class="hub-card__desc">Checking, savings, cash</p>
-    </a>
-    <a class="hub-card" href="/debts">
-      <p class="hub-card__title">Debts</p>
-      <p class="hub-card__stat">
-        {{ debt_count }} active · {{ total_debt_cents | money }} owed
-        {% if stale_debt_count %}
-          <span class="badge badge--warning">{{ stale_debt_count }} not updated in a while</span>
-        {% endif %}
-      </p>
-      <p class="hub-card__desc">Cards, loans, BNPL — ranked by what to pay down first</p>
-    </a>
-    <a class="hub-card" href="/obligations">
-      <p class="hub-card__title">Bills</p>
-      <p class="hub-card__stat">{{ bill_count }} unpaid</p>
-      <p class="hub-card__desc">Rent, utilities, anything with a due date</p>
-    </a>
+  <div class="money-stack mb-4">
+    <div class="money-stack__item">
+      <p class="money-stack__label">Cash on hand</p>
+      <p class="money-stack__value">{{ cash_on_hand_cents | money }}</p>
+    </div>
+    <div class="money-stack__item">
+      <p class="money-stack__label">Total debt</p>
+      <p class="money-stack__value">{{ total_debt_cents | money }}</p>
+    </div>
+    <div class="money-stack__item">
+      <p class="money-stack__label">Unpaid bills</p>
+      <p class="money-stack__value">{{ bill_count }} unpaid</p>
+    </div>
+  </div>
+
+  {% if bank_attention_count or bank_pending_review_count or bank_unmatched_transaction_count %}
+  <div class="catchup-callout mb-4">
+    <p>
+      {% if bank_attention_count %}{{ bank_attention_count }} bank connection{{ 's' if bank_attention_count != 1 }} need{{ '' if bank_attention_count != 1 else 's' }} attention{% endif %}
+      {% if bank_attention_count and (bank_pending_review_count or bank_unmatched_transaction_count) %} · {% endif %}
+      {% if bank_pending_review_count %}{{ bank_pending_review_count }} to review{% endif %}
+      {% if bank_pending_review_count and bank_unmatched_transaction_count %} · {% endif %}
+      {% if bank_unmatched_transaction_count %}{{ bank_unmatched_transaction_count }} to match{% endif %}
+    </p>
+    <a class="btn btn--small" href="/bank">Open bank sync</a>
+  </div>
+  {% endif %}
+
+  <div class="hub-section">
+    <div class="hub-section__head">
+      <h2 class="mt-0">Accounts</h2>
+      <a class="btn-link" href="/accounts">Manage accounts</a>
+    </div>
+    <p class="text-muted mt-0">{{ account_count }} active · {{ cash_on_hand_cents | money }} on hand
+      {% if stale_account_count %}<span class="badge badge--warning">{{ stale_account_count }} not updated in a while</span>{% endif %}
+    </p>
+    {% if accounts %}
+    <ul class="position-list">
+      {% for account in accounts %}
+      <li class="position-row">
+        <div>
+          <div class="position-row__name">{{ account.name }}</div>
+          <div class="position-row__meta">{{ account.type }}</div>
+        </div>
+        <div class="position-row__value">{{ account.balance_cents | money }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="table-wrap empty-state">No accounts yet. <a href="/accounts/new">Add one</a></div>
+    {% endif %}
+  </div>
+
+  <div class="hub-section">
+    <div class="hub-section__head">
+      <h2 class="mt-0">Debts</h2>
+      <a class="btn-link" href="/debts">Manage debts</a>
+    </div>
+    <p class="text-muted mt-0">{{ debt_count }} active · {{ total_debt_cents | money }} owed
+      {% if stale_debt_count %}<span class="badge badge--warning">{{ stale_debt_count }} not updated in a while</span>{% endif %}
+    </p>
+    {% if debts %}
+    <ul class="position-list">
+      {% for debt in debts %}
+      <li class="position-row">
+        <div>
+          <div class="position-row__name">{{ debt.name }}{% if debt.minimum_payment_cents == 0 or not debt.next_due_date %} <span class="badge badge--warning">Incomplete</span>{% endif %}</div>
+          <div class="position-row__meta">
+            min {{ debt.minimum_payment_cents | money }}
+            {% if debt.next_due_date %} · due {{ debt.next_due_date | human_date }}{% else %} · no due date{% endif %}
+          </div>
+        </div>
+        <div class="position-row__value">{{ debt.balance_cents | money }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="table-wrap empty-state">No debts yet.</div>
+    {% endif %}
+  </div>
+
+  <div class="hub-section">
+    <div class="hub-section__head">
+      <h2 class="mt-0">Bills</h2>
+      <a class="btn-link" href="/obligations">Manage bills</a>
+    </div>
+    {% if bills %}
+    <ul class="position-list">
+      {% for bill in bills %}
+      <li class="position-row">
+        <div>
+          <div class="position-row__name">{{ bill.name }}</div>
+          <div class="position-row__meta">due {{ bill.due_date | human_date }}{% if bill.due_date < today_iso %} · overdue{% endif %}</div>
+        </div>
+        <div class="position-row__value">{{ bill.amount_cents | money }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="table-wrap empty-state">No unpaid bills. The model only reserves what you enter here.</div>
+    {% endif %}
+  </div>
+
+  <div class="hub-grid hub-section">
     <a class="hub-card" href="/bank/suggestions">
       <p class="hub-card__title">Detected Bills</p>
       <p class="hub-card__stat">

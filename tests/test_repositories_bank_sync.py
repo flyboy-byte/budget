@@ -418,3 +418,45 @@ def test_list_unmatched_transactions_scoped_to_owner(db, user_id):
     db.commit()
 
     assert bank_sync.list_unmatched_transactions(db, user_id) == []
+
+
+def test_dismiss_missing_pending_only_drops_unseen_unmatched_pending(db, user_id):
+    connection_id = make_connection(db, user_id)
+    link_id = bank_sync.upsert_link(db, user_id, connection_id, "sfin-1", "Checking")
+    db.commit()
+    bank_sync.create_transaction_staging_rows(
+        db, user_id, link_id,
+        [
+            _txn(sfin_id="keep", pending=True),
+            _txn(sfin_id="gone", pending=True),
+            _txn(sfin_id="posted", pending=False),
+        ],
+    )
+    db.commit()
+
+    bank_sync.dismiss_missing_pending(db, user_id, link_id, {"keep"})
+    db.commit()
+
+    unmatched = {row["sfin_transaction_id"]: row for row in bank_sync.list_unmatched_transactions(db, user_id)}
+    assert set(unmatched) == {"keep", "posted"}
+    gone = db.execute(
+        "SELECT status FROM bank_transaction_staging WHERE sfin_transaction_id = 'gone'"
+    ).fetchone()
+    assert gone["status"] == "dismissed"
+
+
+def test_latest_applied_balance_dates_uses_newest_applied_row(db, user_id):
+    connection_id = make_connection(db, user_id)
+    account_id = accounts_repo.create_account(db, user_id, "Checking", "checking", 1000)
+    link_id = bank_sync.upsert_link(db, user_id, connection_id, "sfin-1", "Checking")
+    bank_sync.set_link_target(db, user_id, link_id, "account", account_id)
+    db.commit()
+
+    older = bank_sync.create_staging_row(db, user_id, link_id, 1000, 1700000000)
+    bank_sync.mark_staging_applied(db, user_id, older)
+    newer = bank_sync.create_staging_row(db, user_id, link_id, 900, 1800000000)
+    bank_sync.mark_staging_applied(db, user_id, newer)
+    bank_sync.create_staging_row(db, user_id, link_id, 800, 1900000000)
+    db.commit()
+
+    assert bank_sync.latest_applied_balance_dates(db, user_id) == {account_id: 1800000000}

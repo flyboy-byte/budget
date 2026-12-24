@@ -66,6 +66,9 @@ def test_money_hub_shows_accounts_debts_bills_with_counts(client, db, user_id):
     assert 'href="/accounts"' in response.text
     assert 'href="/debts"' in response.text
     assert 'href="/obligations"' in response.text
+    assert "Checking" in response.text
+    assert "Visa" in response.text
+    assert "Rent" in response.text
 
 
 # ----- staleness nudge -----
@@ -209,3 +212,16 @@ def test_nav_highlights_activity_when_on_an_activity_subpage(client):
 def test_nav_highlights_more_when_on_a_more_subpage(client):
     response = client.get("/settings")
     assert 'nav__link nav__link--active" href="/more"' in response.text
+
+
+def test_money_hub_names_a_bank_connection_that_needs_attention(client, db, user_id):
+    db.execute(
+        """INSERT INTO bank_connections (user_id, label, access_url_encrypted, status, last_error)
+           VALUES (?, 'umb', X'00', 'active', 'Auth required')""",
+        (user_id,),
+    )
+    db.commit()
+
+    response = client.get("/money")
+    assert response.status_code == 200
+    assert "1 bank connection needs attention" in response.text

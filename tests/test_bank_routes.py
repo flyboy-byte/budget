@@ -259,6 +259,39 @@ def test_sync_stages_only_mapped_links(client, db, user_id, monkeypatch):
 
 # ----- review + apply -----
 
+def test_review_shows_the_balance_change(client, db, user_id):
+    connection_id = _make_connection(db, user_id)
+    account_id = accounts_repo.create_account(db, user_id, "Checking", "checking", 10000)
+    link_id = bank_sync_repo.upsert_link(db, user_id, connection_id, "sfin-1", "Checking")
+    bank_sync_repo.set_link_target(db, user_id, link_id, "account", account_id)
+    db.commit()
+    bank_sync_repo.create_staging_row(db, user_id, link_id, 4000)
+    db.commit()
+
+    resp = client.get(f"/bank/{connection_id}/review")
+    assert resp.status_code == 200
+    assert "Stored $100.00" in resp.text
+    assert "bank says $40.00" in resp.text
+    assert "-$60.00" in resp.text
+    assert 'value="' in resp.text
+    assert "checked" in resp.text
+
+
+def test_review_leaves_a_big_jump_unchecked(client, db, user_id):
+    connection_id = _make_connection(db, user_id)
+    account_id = accounts_repo.create_account(db, user_id, "Checking", "checking", 100000)
+    link_id = bank_sync_repo.upsert_link(db, user_id, connection_id, "sfin-1", "Checking")
+    bank_sync_repo.set_link_target(db, user_id, link_id, "account", account_id)
+    db.commit()
+    bank_sync_repo.create_staging_row(db, user_id, link_id, 10000)
+    db.commit()
+
+    resp = client.get(f"/bank/{connection_id}/review")
+    assert resp.status_code == 200
+    assert "starts unchecked" in resp.text
+    assert "checked" not in resp.text.split("staging_id")[1].split(">")[0]
+
+
 def test_apply_updates_balance_and_marks_applied(client, db, user_id):
     connection_id = _make_connection(db, user_id)
     account_id = accounts_repo.create_account(db, user_id, "Checking", "checking", 10000)
@@ -333,7 +366,7 @@ def test_partial_sync_warning_shown_without_needs_reconnect(client, db, user_id,
     client.post(f"/bank/{connection_id}/sync", data={"csrf_token": csrf}, follow_redirects=False)
 
     resp = client.get("/bank")
-    assert "Partial sync" in resp.text
+    assert "Needs attention" in resp.text
     assert "Savings temporarily unavailable" in resp.text
     assert "Needs reconnect" not in resp.text
 
@@ -566,37 +599,7 @@ def test_sync_does_not_normalize_account_balance_sign(client, db, user_id, monke
     assert staging[0]["synced_balance_cents"] == -500
 
 
-def test_sync_ignores_available_balance_by_default(client, db, user_id, monkeypatch):
-    connection_id = _make_connection(db, user_id)
-    account_id = accounts_repo.create_account(db, user_id, "Checking", "checking", 1000)
-    link_id = bank_sync_repo.upsert_link(db, user_id, connection_id, "sfin-checking", "Checking")
-    bank_sync_repo.set_link_target(db, user_id, link_id, "account", account_id)
-    db.commit()
-
-    monkeypatch.setattr(
-        bank_module.bank_sync_service,
-        "fetch_accounts",
-        lambda *a, **kw: bank_module.bank_sync_service.FetchResult(
-            accounts=[{
-                "sfin_account_id": "sfin-checking", "sfin_account_name": "Checking",
-                "balance_cents": 81709, "available_balance_cents": 59711, "balance_date": None,
-            }],
-            errors=[],
-        ),
-    )
-
-    csrf = get_csrf_token(client)
-    client.post(f"/bank/{connection_id}/sync", data={"csrf_token": csrf}, follow_redirects=False)
-    staging = bank_sync_repo.list_unapplied_staging(db, user_id, connection_id)
-    assert staging[0]["synced_balance_cents"] == 81709  # ledger balance, setting is off by default
-
-
-def test_sync_uses_available_balance_for_account_link_when_enabled(client, db, user_id, monkeypatch):
-    from app.repositories import settings as settings_repo
-
-    settings_repo.upsert(db, user_id, "bank_sync_use_available_balance", "1")
-    db.commit()
-
+def test_sync_uses_lower_available_balance_for_cash(client, db, user_id, monkeypatch):
     connection_id = _make_connection(db, user_id)
     account_id = accounts_repo.create_account(db, user_id, "Checking", "checking", 1000)
     link_id = bank_sync_repo.upsert_link(db, user_id, connection_id, "sfin-checking", "Checking")
@@ -621,12 +624,33 @@ def test_sync_uses_available_balance_for_account_link_when_enabled(client, db, u
     assert staging[0]["synced_balance_cents"] == 59711
 
 
-def test_sync_never_uses_available_balance_for_debt_link_even_when_enabled(client, db, user_id, monkeypatch):
-    from app.repositories import debts as debts_repo
-    from app.repositories import settings as settings_repo
-
-    settings_repo.upsert(db, user_id, "bank_sync_use_available_balance", "1")
+def test_sync_keeps_posted_cash_when_available_is_higher(client, db, user_id, monkeypatch):
+    connection_id = _make_connection(db, user_id)
+    account_id = accounts_repo.create_account(db, user_id, "Checking", "checking", 1000)
+    link_id = bank_sync_repo.upsert_link(db, user_id, connection_id, "sfin-checking", "Checking")
+    bank_sync_repo.set_link_target(db, user_id, link_id, "account", account_id)
     db.commit()
+
+    monkeypatch.setattr(
+        bank_module.bank_sync_service,
+        "fetch_accounts",
+        lambda *a, **kw: bank_module.bank_sync_service.FetchResult(
+            accounts=[{
+                "sfin_account_id": "sfin-checking", "sfin_account_name": "Checking",
+                "balance_cents": 13219, "available_balance_cents": 16148, "balance_date": None,
+            }],
+            errors=[],
+        ),
+    )
+
+    csrf = get_csrf_token(client)
+    client.post(f"/bank/{connection_id}/sync", data={"csrf_token": csrf}, follow_redirects=False)
+    staging = bank_sync_repo.list_unapplied_staging(db, user_id, connection_id)
+    assert staging[0]["synced_balance_cents"] == 13219
+
+
+def test_sync_never_uses_available_balance_for_debt_link(client, db, user_id, monkeypatch):
+    from app.repositories import debts as debts_repo
 
     connection_id = _make_connection(db, user_id)
     debt_id = debts_repo.create_debt(db, user_id, "Loan", "bank_loan", 500000, 10000, "accruing")
@@ -1346,3 +1370,66 @@ def test_dismiss_selected_rejects_malformed_staging_id(client, db, user_id):
         follow_redirects=False,
     )
     assert resp.status_code == 400
+
+
+def test_sync_stores_deprecated_bridge_warning_on_an_active_connection(client, db, user_id, monkeypatch):
+    connection_id = _make_connection(db, user_id)
+    account_id = accounts_repo.create_account(db, user_id, "Checking", "checking", 10000)
+    link_id = bank_sync_repo.upsert_link(db, user_id, connection_id, "sfin-1", "Checking")
+    bank_sync_repo.set_link_target(db, user_id, link_id, "account", account_id)
+    db.commit()
+
+    monkeypatch.setattr(
+        bank_module.bank_sync_service,
+        "fetch_accounts",
+        lambda *a, **kw: bank_module.bank_sync_service.FetchResult(
+            accounts=[{
+                "sfin_account_id": "sfin-1", "sfin_account_name": "Checking",
+                "balance_cents": 10000, "balance_date": None, "transactions": [],
+            }],
+            errors=[{"msg": "Connection to UMB Bank may need attention. Auth required"}],
+        ),
+    )
+
+    csrf = get_csrf_token(client)
+    client.post(f"/bank/{connection_id}/sync", data={"csrf_token": csrf}, follow_redirects=False)
+    connection = bank_sync_repo.get_connection_row(db, user_id, connection_id)
+    assert connection["status"] == "active"
+    assert "Auth required" in connection["last_error"]
+
+
+def test_sync_does_not_dismiss_pending_when_the_bridge_warned(client, db, user_id, monkeypatch):
+    connection_id = _make_connection(db, user_id)
+    account_id = accounts_repo.create_account(db, user_id, "Checking", "checking", 10000)
+    link_id = bank_sync_repo.upsert_link(db, user_id, connection_id, "sfin-1", "Checking")
+    bank_sync_repo.set_link_target(db, user_id, link_id, "account", account_id)
+    db.commit()
+    bank_sync_repo.create_transaction_staging_rows(
+        db, user_id, link_id,
+        [{
+            "sfin_transaction_id": "pending-1",
+            "posted_date": "2026-12-23",
+            "amount_cents": -5000,
+            "description": "Hold",
+            "pending": True,
+        }],
+    )
+    db.commit()
+
+    monkeypatch.setattr(
+        bank_module.bank_sync_service,
+        "fetch_accounts",
+        lambda *a, **kw: bank_module.bank_sync_service.FetchResult(
+            accounts=[{
+                "sfin_account_id": "sfin-1", "sfin_account_name": "Checking",
+                "balance_cents": 10000, "balance_date": None, "transactions": [],
+            }],
+            errors=[{"msg": "Auth required"}],
+        ),
+    )
+
+    csrf = get_csrf_token(client)
+    client.post(f"/bank/{connection_id}/sync", data={"csrf_token": csrf}, follow_redirects=False)
+    unmatched = bank_sync_repo.list_unmatched_transactions(db, user_id)
+    assert len(unmatched) == 1
+    assert unmatched[0]["sfin_transaction_id"] == "pending-1"

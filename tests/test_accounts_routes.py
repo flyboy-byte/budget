@@ -39,6 +39,19 @@ def test_list_accounts_empty(client):
     assert "No accounts yet" in response.text
 
 
+def test_list_accounts_shows_manage_rows(client, db, user_id):
+    csrf = get_csrf_token(client)
+    client.post(
+        "/accounts",
+        data={"name": "Checking", "type": "checking", "balance": "123.45", "csrf_token": csrf},
+    )
+    response = client.get("/accounts")
+    assert "manage-row" in response.text
+    assert "Checking" in response.text
+    assert "$123.45" in response.text
+    assert 'href="/money"' in response.text
+
+
 def test_create_account(client, db, user_id):
     csrf = get_csrf_token(client)
     response = client.post(
