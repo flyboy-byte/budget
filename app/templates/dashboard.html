@@ -19,6 +19,31 @@
     <p class="mt-0 text-muted mb-4">Tell it what happened — safe-to-spend updates right here, no page reload.</p>
 
     <div class="hub-grid">
+      <div class="card mt-0 card--spent">
+        <p class="form-title">I spent</p>
+        <p class="mt-0 text-muted">Money that already left, before the next bank pull. This lowers cash now. A later sync replaces that interim debit with the bank's own balance.</p>
+        <form hx-post="/today/spent" hx-target="#quick-spent-result" hx-swap="innerHTML">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="field">
+            <label for="qs-amount">Amount ($)</label>
+            <input type="number" step="0.01" min="0.01" id="qs-amount" name="amount" required>
+          </div>
+          <div class="field">
+            <label for="qs-memo">What</label>
+            <input type="text" id="qs-memo" name="memo" placeholder="gas, groceries, coffee">
+          </div>
+          <div class="field">
+            <label for="qs-category">Category</label>
+            <input type="text" id="qs-category" name="category" list="qs-category-options">
+            <datalist id="qs-category-options">
+              {% for c in spending_categories %}<option value="{{ c }}">{% endfor %}
+            </datalist>
+          </div>
+          <button class="btn btn--small" type="submit">Record spend</button>
+          <div id="quick-spent-result"></div>
+        </form>
+      </div>
+
       <div class="card mt-0">
         <p class="form-title">Can I afford this?</p>
         <form hx-post="/today/afford" hx-target="#quick-afford-result" hx-swap="innerHTML">

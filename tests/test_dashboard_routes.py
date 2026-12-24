@@ -57,6 +57,33 @@ def test_dashboard_lists_overdue_bill_and_bank_error(client, db, user_id):
     assert response.text.find("Safe to spend right now") < response.text.find("Needs you")
 
 
+def test_dashboard_shows_cash_runway_without_future_income(client, db, user_id):
+    db.execute(
+        "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 50000)",
+        (user_id,),
+    )
+    db.execute(
+        "INSERT INTO obligations (user_id, name, category, amount_cents, due_date) VALUES (?, 'Rent', 'housing', 12000, ?)",
+        (user_id, date.today().isoformat()),
+    )
+    db.execute(
+        """INSERT INTO income_events (user_id, source, expected_amount_cents, expected_date, confidence)
+           VALUES (?, 'Paycheck', 999999, '2099-01-01', 'confirmed')""",
+        (user_id,),
+    )
+    db.commit()
+
+    response = client.get("/")
+    assert "Cash runway" in response.text
+    assert "Rent" in response.text
+    assert "Future paychecks are not on this list" in response.text
+    runway_section = response.text.split("Cash runway")[1].split("Next paycheck")[0]
+    assert "9,999.99" not in runway_section
+    assert "$380.00" in runway_section
+    assert "I spent" in response.text
+    assert "Sync now" not in response.text
+
+
 def test_dashboard_shows_safe_to_spend_from_accounts_only(client, db, user_id):
     db.execute(
         "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 50000)",

@@ -169,7 +169,7 @@ def _body(conn: sqlite3.Connection, user_id: int, today: date) -> str:
         )
     if posted:
         noun = "transaction" if len(posted) == 1 else "transactions"
-        lines.append(f"{len(posted)} bank {noun} waiting to be sorted (Money → Match Transactions).")
+        lines.append(f"{len(posted)} bank {noun} waiting in the bank inbox (Money → Bank inbox).")
 
     lines.append("")
     lines.append("WHERE YOU STAND")

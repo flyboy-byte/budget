@@ -25,6 +25,8 @@ from app.services import bank_sync as bank_sync_service
 from app.services import bank_transactions as bank_transactions_service
 from app.services import bill_detection
 from app.services import dates
+from app.services import match_suggest
+from app.services import spending as spending_service
 from app.services.calc import DEFAULT_SETTINGS
 from app.templating import templates
 
@@ -206,15 +208,15 @@ def connect_submit(
     return RedirectResponse(url="/bank", status_code=status.HTTP_303_SEE_OTHER)
 
 
-@router.post("/{connection_id}/sync", dependencies=[Depends(verify_csrf_token)])
-def sync_connection(
-    connection_id: int,
-    user_id: int = Depends(get_current_user_id),
-    db: sqlite3.Connection = Depends(get_db),
-):
+def sync_one_connection(db: sqlite3.Connection, user_id: int, connection_id: int) -> str:
+    """Pull one connection. Returns synced, cooldown, missing, or error.
+
+    Shared by the bank screen and Today's Sync now button so both paths apply
+    the same cooldown, cash-balance rule, pending fetch, and auto-apply gate.
+    """
     connection = repo.get_connection_row(db, user_id, connection_id)
     if connection is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        return "missing"
 
     last_synced = dates.parse_db_timestamp(connection["last_synced_at"])
     # An unreadable last_synced_at falls through to syncing, same as a never-synced
@@ -222,25 +224,25 @@ def sync_connection(
     # sync itself rewrites last_synced_at correctly, so this self-heals on first use.
     if last_synced is not None:
         if datetime.now(timezone.utc) - last_synced < _sync_cooldown(db, user_id):
-            return RedirectResponse(url="/bank", status_code=status.HTTP_303_SEE_OTHER)
+            return "cooldown"
 
     try:
         access_url = crypto.decrypt(connection["access_url_encrypted"])
     except ValueError:
         repo.mark_error(db, user_id, connection_id, "Connection data corrupted — please disconnect and reconnect.")
         db.commit()
-        return RedirectResponse(url="/bank", status_code=status.HTTP_303_SEE_OTHER)
+        return "error"
 
     try:
         fetch_result = bank_sync_service.fetch_accounts(access_url)
     except bank_sync_service.SimpleFinRevoked:
         repo.mark_error(db, user_id, connection_id, "Access revoked — reconnect from SimpleFIN.")
         db.commit()
-        return RedirectResponse(url="/bank", status_code=status.HTTP_303_SEE_OTHER)
+        return "error"
     except bank_sync_service.SimpleFinError as exc:
         repo.mark_error(db, user_id, connection_id, str(exc))
         db.commit()
-        return RedirectResponse(url="/bank", status_code=status.HTTP_303_SEE_OTHER)
+        return "error"
 
     saved_settings = settings_repo.get_all(db, user_id)
     auto_apply = saved_settings.get(
@@ -280,7 +282,21 @@ def sync_connection(
     warning = bank_sync_service.summarize_errors(fetch_result.errors)
     repo.mark_synced(db, user_id, connection_id, _now_iso(), warning)
     db.commit()
-    return RedirectResponse(url=f"/bank/{connection_id}/review", status_code=status.HTTP_303_SEE_OTHER)
+    return "synced"
+
+
+@router.post("/{connection_id}/sync", dependencies=[Depends(verify_csrf_token)])
+def sync_connection(
+    connection_id: int,
+    user_id: int = Depends(get_current_user_id),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    outcome = sync_one_connection(db, user_id, connection_id)
+    if outcome == "missing":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    if outcome == "synced":
+        return RedirectResponse(url=f"/bank/{connection_id}/review", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(url="/bank", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.get("/{connection_id}/review")
@@ -439,13 +455,20 @@ def list_transactions(
     db: sqlite3.Connection = Depends(get_db),
     csrf_token: str = Depends(get_csrf_token),
 ):
+    obligations = obligations_repo.list_obligations(db, user_id)
+    purchases = purchases_repo.list_purchases(db, user_id)
+    staged = match_suggest.annotate_transactions(
+        repo.list_unmatched_transactions(db, user_id), obligations, purchases
+    )
     return templates.TemplateResponse(
         request,
         "bank/transactions.html",
         {
-            "staged_transactions": repo.list_unmatched_transactions(db, user_id),
-            "obligations": obligations_repo.list_obligations(db, user_id),
-            "purchases": purchases_repo.list_purchases(db, user_id),
+            "staged_transactions": staged,
+            "pending_transactions": [row for row in staged if row["pending"]],
+            "posted_transactions": [row for row in staged if not row["pending"]],
+            "obligations": obligations,
+            "purchases": purchases,
             "spending_categories": transactions_repo.list_distinct_spending_categories(db, user_id),
             "csrf_token": csrf_token,
         },
@@ -509,6 +532,18 @@ def record_transaction_as_spending(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Couldn't record — the transaction may already be resolved.",
         )
+    db.commit()
+    return RedirectResponse(url="/bank/transactions", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.post("/transactions/spend-posted", dependencies=[Depends(verify_csrf_token)])
+def spend_posted_transactions(
+    user_id: int = Depends(get_current_user_id),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """Catch-up path: posted unmatched charges become ordinary spending in one
+    tap. Pending charges stay, because the amount can still change."""
+    spending_service.record_posted_unmatched_as_spending(db, user_id)
     db.commit()
     return RedirectResponse(url="/bank/transactions", status_code=status.HTTP_303_SEE_OTHER)
 

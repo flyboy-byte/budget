@@ -123,6 +123,86 @@
   </section>
   {% endif %}
 
+  {% if not is_first_run %}
+  <section class="card card--bank-pulse">
+    <div class="flex-between">
+      <div>
+        <p class="hero-stat__label mt-0">Bank</p>
+        {% if bank_connections %}
+          {% set connection = bank_connections[0] %}
+          <p class="mt-0 mb-0">
+            {% if connection.last_synced_at %}
+              Last pull {{ connection.last_synced_at[:10] | human_date }}
+            {% else %}
+              Not pulled yet
+            {% endif %}
+            {% if connection.last_error %}
+              · <span class="text-bad">{{ connection.last_error }}</span>
+            {% endif %}
+          </p>
+        {% else %}
+          <p class="mt-0 mb-0 text-muted">No bank connected. Safe-to-spend is only as current as the balances you type.</p>
+        {% endif %}
+      </div>
+      <div class="catchup-item__actions">
+        {% if bank_connections %}
+        <form method="post" action="/today/sync">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="btn btn--small" type="submit">Sync now</button>
+        </form>
+        {% else %}
+        <a class="btn btn--small" href="/bank/connect">Connect a bank</a>
+        {% endif %}
+        <a class="btn-link" href="/bank">Bank sync</a>
+      </div>
+    </div>
+    <p class="hero-stat__note">A pull can take about a minute. Cash uses the lower of posted and available, so a hold the bank has already taken is already out of the number above.</p>
+  </section>
+
+  <section class="card card--runway">
+    <p class="hero-stat__label">Cash runway</p>
+    <p class="mt-0 text-muted">Cash on hand, then each reserved item in date order. Future paychecks are not on this list.</p>
+    <ol class="runway-list">
+      <li class="runway-step runway-step--start">
+        <div>
+          <p class="runway-step__name">Cash on hand</p>
+          <p class="runway-step__meta">already in accounts</p>
+        </div>
+        <div class="runway-step__remain">{{ cash_runway.cash_on_hand_cents | money }}</div>
+      </li>
+      {% for step in cash_runway.steps %}
+      <li class="runway-step{% if step.remaining_cents < 0 %} runway-step--short{% endif %}{% if step.overdue %} runway-step--overdue{% endif %}">
+        <div>
+          <p class="runway-step__name">{{ step.name }}</p>
+          <p class="runway-step__meta">
+            {% if step.kind == 'floor' %}
+              held back
+            {% else %}
+              {{ step.kind }} · {% if step.overdue %}overdue since{% elif step.due_date %}due{% endif %}
+              {% if step.due_date %}{{ step.due_date | human_date }}{% endif %}
+            {% endif %}
+            · −{{ step.amount_cents | money }}
+          </p>
+        </div>
+        <div class="runway-step__remain">{{ step.remaining_cents | money }} left</div>
+      </li>
+      {% else %}
+      <li class="runway-step">
+        <div>
+          <p class="runway-step__name">Nothing reserved in this window</p>
+          <p class="runway-step__meta">Add bills, debt minimums, or purchases and they show up here.</p>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="hero-stat__note">
+      Ends at {{ cash_runway.ending_cents | money }}, the same figure as safe to spend.
+      {% if cash_runway.first_short_name %}{{ cash_runway.first_short_name }} is where cash runs out.{% endif %}
+      Window through {{ cash_runway.window_end | human_date }}.
+    </p>
+  </section>
+  {% endif %}
+
   {% if needs_catchup and not is_first_run %}
   <section class="card card--catchup">
     <p class="hero-stat__label">Needs you</p>
@@ -158,7 +238,7 @@
       </li>
       {% endfor %}
     </ul>
-    <p class="mt-2"><a href="/bank/transactions">Sort bank transactions</a></p>
+    <p class="mt-2"><a href="/bank/transactions">Open the bank inbox</a></p>
     {% endif %}
 
     {% if pending_reviews %}
@@ -181,10 +261,27 @@
     {% endif %}
 
     {% if unmatched_bank_count %}
-    <div class="catchup-callout">
-      <p>{{ unmatched_bank_count }} bank transaction{{ 's' if unmatched_bank_count != 1 }} waiting to be sorted</p>
-      <a class="btn btn--small" href="/bank/transactions">Sort them</a>
+    <h2 class="catchup-heading">Bank inbox</h2>
+    <p class="mt-0 text-muted">Posted charges waiting to be named. Just spending leaves the synced balance alone. Matching a bill or purchase releases that reserve and debits the linked account until the next absolute sync.</p>
+    <div class="stale-row-list">
+      {% for txn in inbox_preview %}
+      <div class="catchup-item" id="inbox-{{ txn.id }}">
+        <div>
+          <p class="catchup-item__title">{{ txn.description or 'Bank charge' }}</p>
+          <p class="catchup-item__meta">{{ txn.posted_date | human_date }} · {{ txn.amount_cents | money }}
+            {% if txn.suggestion %} · looks like {{ txn.suggestion.name }}{% endif %}
+          </p>
+        </div>
+        <div class="catchup-item__actions">
+          {% if txn.suggestion %}
+          <button class="btn btn--small" hx-post="/today/inbox-match/{{ txn.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-vals='{"target": "{{ txn.suggestion.target }}"}' hx-target="#inbox-{{ txn.id }}" hx-swap="outerHTML">Match {{ txn.suggestion.name }}</button>
+          {% endif %}
+          <button class="btn btn--small btn--secondary" hx-post="/today/inbox-spend/{{ txn.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#inbox-{{ txn.id }}" hx-swap="outerHTML">Just spending</button>
+        </div>
+      </div>
+      {% endfor %}
     </div>
+    <p class="mt-2"><a href="/bank/transactions">Open the full inbox{% if unmatched_bank_count > 5 %} ({{ unmatched_bank_count }}){% endif %}</a></p>
     {% endif %}
 
     {% if overdue_bills %}

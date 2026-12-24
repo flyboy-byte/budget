@@ -10,7 +10,7 @@ import sqlite3
 from datetime import date
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.deps import get_csrf_token, get_current_user_id, get_db, verify_csrf_token
 from app.forms import parse_target
@@ -21,7 +21,9 @@ from app.repositories import debts as debts_repo
 from app.repositories import income_events as income_repo
 from app.repositories import obligations as obligations_repo
 from app.routers.dashboard import build_dashboard_context
-from app.services import bills, payments, whatif
+from app.repositories import bank_sync as bank_sync_repo
+from app.routers.bank import sync_one_connection
+from app.services import bank_transactions, bills, payments, spending, whatif
 from app.templating import templates
 
 router = APIRouter(prefix="/today")
@@ -62,6 +64,104 @@ def _schedule_fragment(request: Request, db: sqlite3.Connection, user_id: int) -
 
 def _schedule_response(request: Request, db: sqlite3.Connection, user_id: int) -> HTMLResponse:
     return HTMLResponse(_summary_fragment(request, db, user_id) + _schedule_fragment(request, db, user_id))
+
+
+@router.post("/spent", dependencies=[Depends(verify_csrf_token)])
+def quick_record_spending(
+    request: Request,
+    amount: str = Form(...),
+    memo: str = Form(""),
+    category: str = Form(""),
+    user_id: int = Depends(get_current_user_id),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """Event capture for money that already left, before the next bank sync.
+    Debits the default account so safe-to-spend moves now. The next absolute
+    bank balance replaces that interim debit."""
+    amount_cents = parse_dollars_to_cents(amount)
+    if amount_cents <= 0:
+        return _response(
+            request, db, user_id,
+            '<p class="alert alert--error">Enter a positive amount.</p>',
+        )
+    recorded = spending.record_manual_spending(db, user_id, amount_cents, memo, category)
+    if not recorded:
+        return _response(
+            request, db, user_id,
+            '<p class="alert alert--error">Add an account before logging a spend.</p>',
+        )
+    db.commit()
+    return _response(request, db, user_id, '<p class="alert alert--success">Spend recorded.</p>')
+
+
+@router.post("/sync", dependencies=[Depends(verify_csrf_token)])
+def quick_sync_banks(
+    user_id: int = Depends(get_current_user_id),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """Same pull as Bank Sync, started from Today. A finished sync lands on the
+    review screen when a balance is waiting, otherwise back on Today."""
+    connections = bank_sync_repo.list_connections(db, user_id)
+    if not connections:
+        return RedirectResponse(url="/bank/connect", status_code=303)
+    synced_id = None
+    saw_cooldown = False
+    for connection in connections:
+        outcome = sync_one_connection(db, user_id, connection["id"])
+        if outcome == "synced":
+            synced_id = connection["id"]
+        elif outcome == "cooldown":
+            saw_cooldown = True
+    if synced_id is not None and bank_sync_repo.list_unapplied_staging(db, user_id, synced_id):
+        return RedirectResponse(url=f"/bank/{synced_id}/review", status_code=303)
+    if synced_id is not None:
+        return RedirectResponse(url="/", status_code=303)
+    if saw_cooldown:
+        return RedirectResponse(url="/?sync=recent", status_code=303)
+    return RedirectResponse(url="/", status_code=303)
+
+
+@router.post("/inbox-spend/{staging_id}", dependencies=[Depends(verify_csrf_token)])
+def quick_inbox_spend(
+    request: Request,
+    staging_id: int,
+    category: str = Form(""),
+    user_id: int = Depends(get_current_user_id),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    recorded = bank_transactions.record_as_spending(db, user_id, staging_id, category)
+    if not recorded:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST)
+    db.commit()
+    return _response(request, db, user_id, "")
+
+
+@router.post("/inbox-match/{staging_id}", dependencies=[Depends(verify_csrf_token)])
+def quick_inbox_match(
+    request: Request,
+    staging_id: int,
+    target: str = Form(...),
+    user_id: int = Depends(get_current_user_id),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    target_type, target_id = parse_target(target, ("obligation", "purchase"))
+    try:
+        if target_type == "obligation":
+            matched = bank_transactions.confirm_obligation_match(db, user_id, staging_id, target_id)
+        else:
+            matched = bank_transactions.confirm_purchase_match(db, user_id, staging_id, target_id)
+    except sqlite3.IntegrityError:
+        db.rollback()
+        return _response(
+            request, db, user_id,
+            '<p class="alert alert--error">That match is more than what\'s left on the purchase.</p>',
+        )
+    if not matched:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST)
+    db.commit()
+    return _response(request, db, user_id, "")
 
 
 @router.post("/balance", dependencies=[Depends(verify_csrf_token)])

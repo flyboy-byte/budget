@@ -6,7 +6,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.deps import get_csrf_token, get_current_user_id, get_db, verify_csrf_token
 from app.money import parse_dollars_to_cents
+from datetime import datetime, timezone
+
 from app.repositories import accounts as repo
+from app.repositories import bank_sync as bank_sync_repo
+from app.services import dates
 from app.templating import templates
 
 router = APIRouter(prefix="/accounts")
@@ -19,8 +23,22 @@ def list_accounts(
     db: sqlite3.Connection = Depends(get_db),
     csrf_token: str = Depends(get_csrf_token),
 ):
+    bank_dates = bank_sync_repo.latest_applied_balance_dates(db, user_id)
+    accounts = []
+    for account in repo.list_accounts(db, user_id):
+        as_of = None
+        bank_ts = bank_dates.get(account["id"])
+        if bank_ts:
+            try:
+                as_of = datetime.fromtimestamp(int(bank_ts), tz=timezone.utc).date().isoformat()
+            except (OverflowError, OSError, ValueError, TypeError):
+                as_of = None
+        if as_of is None:
+            parsed = dates.parse_db_timestamp(account["updated_at"])
+            as_of = parsed.date().isoformat() if parsed else None
+        accounts.append({**dict(account), "as_of": as_of, "from_bank": account["id"] in bank_dates})
     return templates.TemplateResponse(
-        request, "accounts/list.html", {"accounts": repo.list_accounts(db, user_id), "csrf_token": csrf_token}
+        request, "accounts/list.html", {"accounts": accounts, "csrf_token": csrf_token}
     )
 
 

@@ -11,9 +11,25 @@
   <p class="text-muted mt-0 mb-4">Only the minimum payment reduces safe-to-spend. The balance itself does not.</p>
 
   {% if debts %}
-  <ul class="manage-list" id="debts-body">
-    {% for debt in debts %}{% include "debts/_row.html" %}{% endfor %}
+  {% if incomplete_debts %}
+  <h2>Not reserved yet</h2>
+  <p class="text-muted mt-0">A missing minimum or due date means this debt does not reduce safe-to-spend.</p>
+  <ul class="manage-list mb-4" id="debts-body">
+    {% for debt in incomplete_debts %}{% include "debts/_row.html" %}{% endfor %}
   </ul>
+  {% endif %}
+  {% if overdue_debts %}
+  <h2>Due date in the past</h2>
+  <ul class="manage-list mb-4"{% if not incomplete_debts %} id="debts-body"{% endif %}>
+    {% for debt in overdue_debts %}{% include "debts/_row.html" %}{% endfor %}
+  </ul>
+  {% endif %}
+  {% if current_debts %}
+  <h2>Current</h2>
+  <ul class="manage-list"{% if not incomplete_debts and not overdue_debts %} id="debts-body"{% endif %}>
+    {% for debt in current_debts %}{% include "debts/_row.html" %}{% endfor %}
+  </ul>
+  {% endif %}
   {% else %}
   <div class="table-wrap empty-state">No debts yet.</div>
   {% endif %}

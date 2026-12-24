@@ -8,7 +8,7 @@ from app.money import parse_dollars_to_cents
 from app.repositories.committed_purchases import STATUSES as PURCHASE_STATUSES
 from app.repositories.debts import INTEREST_STATUSES
 from app.repositories.income_events import CONFIDENCE_LEVELS
-from app.services import calc, whatif
+from app.services import calc, runway, whatif
 from app.templating import templates
 
 router = APIRouter(prefix="/forecast")
@@ -24,6 +24,7 @@ CONFIRM_URLS = {
 def _base_context(db: sqlite3.Connection, user_id: int, today: date) -> dict:
     return {
         "result": {"real": whatif.run_whatif(db, user_id, today)["real"]},
+        "cash_runway": runway.build_runway(db, user_id, today),
         "forecast_window_days": int(calc.get_setting(db, user_id, "forecast_window_days")),
         "submitted": False,
         "entity_type": "obligation",
@@ -98,6 +99,7 @@ def forecast_submit(
 
     context = {
         "result": result,
+        "cash_runway": runway.build_runway(db, user_id, today),
         "forecast_window_days": int(calc.get_setting(db, user_id, "forecast_window_days")),
         "submitted": True,
         "entity_type": entity_type,

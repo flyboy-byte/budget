@@ -1,0 +1,52 @@
+<li class="txn-card">
+  <div class="txn-card__top">
+    <div class="txn-card__body">
+      <p class="txn-card__name">
+        <input type="checkbox" name="staging_id" value="{{ txn.id }}" form="bulk-dismiss-form">
+        {{ txn.description }}
+      </p>
+      <p class="txn-card__meta">
+        {{ txn.posted_date | human_date }}
+        {% if txn.pending %} <span class="badge">pending</span>{% endif %}
+        {% if txn.suggestion %} · looks like {{ txn.suggestion.name }}{% endif %}
+      </p>
+    </div>
+    <div class="txn-card__value">{{ txn.amount_cents | money }}</div>
+  </div>
+  <div class="txn-card__forms">
+    {% if txn.suggestion %}
+    <form method="post" action="/bank/transactions/{{ txn.id }}/match" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="target" value="{{ txn.suggestion.target }}">
+      <button class="btn btn--small" type="submit">Match {{ txn.suggestion.name }}</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/bank/transactions/{{ txn.id }}/match" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <select name="target" required>
+        <option value="">— pick a match —</option>
+        <optgroup label="Bills">
+          {% for obligation in obligations %}
+            <option value="obligation:{{ obligation.id }}" {% if txn.suggestion and txn.suggestion.target == 'obligation:' ~ obligation.id %}selected{% endif %}>{{ obligation.name }} ({{ obligation.amount_cents | money }})</option>
+          {% endfor %}
+        </optgroup>
+        <optgroup label="Purchases">
+          {% for purchase in purchases %}
+            <option value="purchase:{{ purchase.id }}" {% if txn.suggestion and txn.suggestion.target == 'purchase:' ~ purchase.id %}selected{% endif %}>{{ purchase.name }} ({{ purchase.remaining_cents | money }} left)</option>
+          {% endfor %}
+        </optgroup>
+      </select>
+      <button class="btn btn--small btn--secondary" type="submit">Match</button>
+    </form>
+    <form method="post" action="/bank/transactions/{{ txn.id }}/spending" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="text" name="category" list="spending-category-list"
+             placeholder="category (optional)">
+      <button class="btn btn--small btn--secondary" type="submit">Just spending</button>
+    </form>
+    <form method="post" action="/bank/transactions/{{ txn.id }}/dismiss" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn-link" type="submit">Dismiss</button>
+    </form>
+  </div>
+</li>

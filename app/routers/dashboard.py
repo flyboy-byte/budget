@@ -13,10 +13,13 @@ from app.repositories import income_events as income_repo
 from app.repositories import obligations as obligations_repo
 from app.repositories import settings as settings_repo
 from app.repositories import snapshots as snapshots_repo
+from app.repositories import transactions as transactions_repo
 from app.security import SESSION_COOKIE_NAME, get_valid_session
 from app.services import calc
 from app.services import dates
+from app.services import match_suggest
 from app.services import narrative
+from app.services import runway
 from app.sparkline import build_sparkline_svg
 from app.templating import templates
 
@@ -338,8 +341,15 @@ def build_dashboard_context(db: sqlite3.Connection, user_id: int) -> dict:
         if row["status"] == "error" or row["last_error"]
     ]
     unmatched_transactions = bank_sync_repo.list_unmatched_transactions(db, user_id)
-    pending_bank_transactions = [row for row in unmatched_transactions if row["pending"]]
-    unmatched_bank_count = sum(1 for row in unmatched_transactions if not row["pending"])
+    open_bills = obligations_repo.list_obligations(db, user_id)
+    open_purchases = purchases_repo.list_purchases(db, user_id)
+    annotated_unmatched = match_suggest.annotate_transactions(
+        unmatched_transactions, open_bills, open_purchases
+    )
+    pending_bank_transactions = [row for row in annotated_unmatched if row["pending"]]
+    posted_unmatched = [row for row in annotated_unmatched if not row["pending"]]
+    unmatched_bank_count = len(posted_unmatched)
+    inbox_preview = posted_unmatched[:5]
     pending_spend_cents = sum(-row["amount_cents"] for row in pending_bank_transactions)
     auto_apply_max_change_cents = int(
         saved_settings.get(
@@ -354,6 +364,8 @@ def build_dashboard_context(db: sqlite3.Connection, user_id: int) -> dict:
         or stale_debts or pending_reviews
     )
 
+    connections = bank_sync_repo.list_connections(db, user_id)
+    cash_runway = runway.build_runway(db, user_id, today)
     paycheck = calc.next_paycheck(db, user_id, today)
     negative_crossing_narrative = None
     if safe_to_spend_cents < 0 and not freshness["is_stale"]:
@@ -395,8 +407,11 @@ def build_dashboard_context(db: sqlite3.Connection, user_id: int) -> dict:
         "unmatched_bank_count": unmatched_bank_count,
         "pending_bank_transactions": pending_bank_transactions,
         "pending_spend_cents": pending_spend_cents,
+        "inbox_preview": inbox_preview,
         "pending_reviews": pending_reviews,
         "needs_catchup": needs_catchup,
+        "bank_connections": connections,
+        "cash_runway": cash_runway,
         "rail_accounts": accounts,
         "protected_floor_cents": int(
             saved_settings.get(
@@ -461,4 +476,5 @@ def dashboard(
     context["quick_bills"] = obligations_repo.list_obligations(db, user_id)
     context["quick_income_events"] = income_repo.list_income_events(db, user_id)
     context["quick_purchase_categories"] = purchases_repo.list_distinct_categories(db, user_id)
+    context["spending_categories"] = transactions_repo.list_distinct_spending_categories(db, user_id)
     return templates.TemplateResponse(request, "dashboard.html", context)

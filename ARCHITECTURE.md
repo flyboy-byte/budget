@@ -177,7 +177,8 @@ budget/
     services/         calc.py, whatif.py, export.py, recurrence.py, bills.py,
                       payments.py, bank_sync.py, bank_transactions.py, narrative.py,
                       digest.py, totp.py, push.py, bill_reminders.py,
-                      low_balance_alert.py, bill_detection.py
+                      low_balance_alert.py, bill_detection.py, runway.py,
+                      match_suggest.py, spending.py
     routers/          auth, dashboard, hubs, quick_actions (/today), accounts, debts,
                       obligations, committed_purchases, income_events,
                       forecast, snapshots, ledger, export, settings, bank
@@ -282,6 +283,14 @@ dataclass layer — `sqlite3.Row` proved sufficient throughout, never added.
   movement (`"Budget: down $32.40 — $965.52 safe to spend"`). Opening with a figure
   that can sit unchanged for days reads as noise rather than news; when genuinely
   nothing moved it says so in as many words instead of restating the number.
+- `app/services/runway.py` — presentational cash walk through the same reserved
+  items `calc.py` already counts. Future income is never added. The ending
+  remainder matches safe-to-spend.
+- `app/services/match_suggest.py` — proposes one bill or purchase for a staged
+  bank charge when amount and name evidence is unambiguous. Suggestions only.
+- `app/services/spending.py` — manual **I spent** capture, which debits the
+  default account, and bulk logging of posted unmatched bank charges as
+  spending, which does not.
 - `app/services/narrative.py` — "why did safe-to-spend move?", diffs today's live
   `safe_to_spend` against yesterday's snapshot and names the top 1-2 ledger movers.
 - `app/services/push.py` — Web Push sending (RFC 8030/8291) via `pywebpush`. VAPID keys
@@ -352,13 +361,21 @@ Desktop keeps a top bar, with log out on the right.
 **Home (`/`) is a cockpit, not a CRUD index.** `GET /today` redirects there, because
 PWA shortcuts and push notifications already point at `/today`. The hero states
 safe-to-spend first, then cash on hand, reserved cash, and how far short or free
-that leaves the number. Quick-action forms right on the dashboard (update a
+that leaves the number. Under the hero, a bank pulse offers **Sync now**, and a
+cash runway walks cash on hand through each reserved item in date order.
+`app/services/runway.py` uses the same inclusion rules as `calc.py` and never
+adds future income; the ending remainder is the same figure as safe-to-spend.
+Quick-action forms right on the dashboard (**I spent**, update a
 balance, record a payment, add a purchase, mark a bill paid, mark income received,
 "can I afford this?") each submit via HTMX and get back a confirmation plus an
 out-of-band-swapped refresh of the whole summary section — safe-to-spend,
 sparkline, debt priority all update in place, no navigation, no lost scroll
-position. Three of these (bill paid, purchase payment, income received) also
-debit/credit the default account and log a `transactions` row.
+position. **I spent** is event capture for money that left before the next bank
+pull: it debits the default account and writes a spending ledger row. A later
+absolute bank sync replaces that interim debit. Bank-fed posted spending still
+does not debit, because that amount is already in the synced balance. Bill paid,
+purchase payment, and income received also debit/credit the default account and
+log a `transactions` row.
 
 When the schedule or the bank connection has fallen behind, Today shows a
 **Needs you** card under the hero, so the safe-to-spend number stays first.
@@ -373,8 +390,11 @@ same card. A debt missing a minimum payment or due date can have both set there,
 because a zero minimum reserves nothing. Bank-sync failures, a connection
 warning that left the connection marked active, unmatched posted transactions,
 pending bank charges, and a synced balance waiting for review are named on that
-card, including the stored figure, the bank figure, and the jump. None of this
-changes the reserved-cash formulas in `calc.py`.
+card, including the stored figure, the bank figure, and the jump. Posted unmatched
+charges appear as a bank inbox with a one-tap **Just spending** action and, when
+`app/services/match_suggest.py` finds one unambiguous bill or purchase, a one-tap
+match. Suggestions never apply themselves. None of this changes the reserved-cash
+formulas in `calc.py`.
 
 The headline **Stale** badge is about account balances only. Safe-to-spend is
 cash on hand minus reserved commitments; a debt balance does not enter that
@@ -390,11 +410,13 @@ debt priority list, forecast position (clearly labeled as forecast, never the pr
 number).
 
 **Money (`/money`) lists the accounts, debts, and unpaid bills themselves**, with
-cash on hand, total debt, any bank connection that needs attention, and any bank
-review waiting. The entity screens underneath are unchanged.
+cash on hand, total debt, the cash-runway ending, account as-of dates, any bank
+connection that needs attention, and any bank review waiting. Bills and debts
+on their own screens are grouped by urgency: overdue, incomplete, then current.
 
 **Activity (`/activity`) lists outstanding purchases and upcoming income**, then
-renders the recent ledger inline, with `/ledger` as the full history. This is the
+renders the recent ledger inline, with `/ledger` as the full history. It also
+shows this week's money in and out, and a shortcut into the bank inbox. This is the
 read side of the `transactions` ledger: every write path (bills, payments,
 bank-transaction resolution) has always fed it, and these are the screens that show
 it back. `app/templates/partials/_ledger_rows.html` is shared by both so they can't

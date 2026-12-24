@@ -17,6 +17,7 @@ from app.repositories import obligations as obligations_repo
 from app.repositories import snapshots as snapshots_repo
 from app.repositories import transactions as transactions_repo
 from app.services import bill_detection, calc, dates
+from app.services import runway
 from app.templating import templates
 
 router = APIRouter()
@@ -63,16 +64,32 @@ def money_hub(
     bills = obligations_repo.list_obligations(db, user_id)
     connections = bank_sync_repo.list_connections(db, user_id)
     bank_dates = bank_sync_repo.latest_applied_balance_dates(db, user_id)
+    today = date.today()
+    account_rows = []
+    for account in accounts:
+        as_of = None
+        bank_ts = bank_dates.get(account["id"])
+        if bank_ts:
+            try:
+                as_of = datetime.fromtimestamp(int(bank_ts), tz=timezone.utc).date().isoformat()
+            except (OverflowError, OSError, ValueError, TypeError):
+                as_of = None
+        if as_of is None:
+            parsed = dates.parse_db_timestamp(account["updated_at"])
+            as_of = parsed.date().isoformat() if parsed else None
+        account_rows.append({**dict(account), "as_of": as_of, "from_bank": account["id"] in bank_dates})
+    cash_runway = runway.build_runway(db, user_id, today)
     context = {
         "account_count": len(accounts),
         "cash_on_hand_cents": calc.cash_on_hand(db, user_id),
         "debt_count": len(debts),
         "total_debt_cents": calc.total_debt(db, user_id),
         "bill_count": len(bills),
-        "accounts": accounts,
+        "accounts": account_rows,
         "debts": debts,
         "bills": bills,
-        "today_iso": date.today().isoformat(),
+        "today_iso": today.isoformat(),
+        "cash_runway": cash_runway,
         "bank_connection_count": len(connections),
         "bank_attention_count": sum(
             1 for connection in connections if connection["status"] == "error" or connection["last_error"]
@@ -111,6 +128,14 @@ def activity_hub(
 ):
     purchases = purchases_repo.list_purchases(db, user_id)
     income_events = income_repo.list_income_events(db, user_id)
+    week_start = (date.today() - timedelta(days=6)).isoformat()
+    week_rows = transactions_repo.list_since(db, user_id, week_start)
+    week_spent_cents = sum(
+        row["amount_cents"] for row in week_rows if row["target_type"] != "other"
+    )
+    week_in_cents = sum(
+        row["amount_cents"] for row in week_rows if row["target_type"] == "other"
+    )
     context = {
         "purchase_count": len(purchases),
         "income_count": len(income_events),
@@ -122,6 +147,9 @@ def activity_hub(
         # history can be surfaced without a second tap.
         "recent_entries": transactions_repo.list_recent(db, user_id, RECENT_ACTIVITY_LIMIT),
         "ledger_count": transactions_repo.count_for_user(db, user_id),
+        "week_spent_cents": week_spent_cents,
+        "week_in_cents": week_in_cents,
+        "unmatched_bank_count": len(bank_sync_repo.list_unmatched_transactions(db, user_id)),
         "csrf_token": csrf_token,
     }
     return templates.TemplateResponse(request, "hubs/activity.html", context)

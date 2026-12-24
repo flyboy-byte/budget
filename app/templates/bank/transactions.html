@@ -1,78 +1,58 @@
 {% extends "base.html" %}
-{% block title %}Match Transactions — Budget{% endblock %}
+{% block title %}Bank inbox — Budget{% endblock %}
 {% block body %}
 {% include "partials/nav.html" %}
 <main class="page">
   <a class="page-back" href="/bank">Bank sync</a>
   <div class="page-header">
-    <h1>Match Transactions</h1>
+    <h1>Bank inbox</h1>
   </div>
   <p class="text-muted mt-0 mb-4">
-    Transactions from your synced accounts. If one paid off a bill or a purchase,
-    match it. If it was just ordinary spending, log it as that — it lands in your
-    activity feed either way. Dismiss only if you want the app to forget it entirely.
+    Posted charges are already in the synced balance. Name them so the history
+    makes sense. Match one if it paid a bill or a purchase. Pending charges stay
+    listed until they post or the bank drops them.
   </p>
 
   <datalist id="spending-category-list">
     {% for category in spending_categories %}<option value="{{ category }}">{% endfor %}
   </datalist>
 
+  {% if posted_transactions %}
+  <div class="flex-between mb-4">
+    <p class="mt-0 mb-0">{{ posted_transactions | length }} posted</p>
+    <form method="post" action="/bank/transactions/spend-posted">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn btn--small" type="submit">Log posted as spending</button>
+    </form>
+  </div>
+  {% endif %}
+
   {% if staged_transactions %}
     <form id="bulk-dismiss-form" method="post" action="/bank/transactions/dismiss-selected" class="form-actions mb-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button class="btn-link" type="submit">Dismiss selected</button>
     </form>
-    <ul class="txn-list">
-      {% for txn in staged_transactions %}
-        <li class="txn-card">
-          <div class="txn-card__top">
-            <div class="txn-card__body">
-              <p class="txn-card__name">
-                <input type="checkbox" name="staging_id" value="{{ txn.id }}" form="bulk-dismiss-form">
-                {{ txn.description }}
-              </p>
-              <p class="txn-card__meta">
-                {{ txn.posted_date | human_date }}
-                {% if txn.pending %} <span class="badge">pending</span>{% endif %}
-              </p>
-            </div>
-            <div class="txn-card__value">{{ txn.amount_cents | money }}</div>
-          </div>
-          <div class="txn-card__forms">
-            <form method="post" action="/bank/transactions/{{ txn.id }}/match" class="inline-form">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <select name="target" required>
-                <option value="">— pick a match —</option>
-                <optgroup label="Bills">
-                  {% for obligation in obligations %}
-                    <option value="obligation:{{ obligation.id }}">{{ obligation.name }} ({{ obligation.amount_cents | money }})</option>
-                  {% endfor %}
-                </optgroup>
-                <optgroup label="Purchases">
-                  {% for purchase in purchases %}
-                    <option value="purchase:{{ purchase.id }}">{{ purchase.name }} ({{ purchase.remaining_cents | money }} left)</option>
-                  {% endfor %}
-                </optgroup>
-              </select>
-              <button class="btn btn--small" type="submit">Match</button>
-            </form>
-            <form method="post" action="/bank/transactions/{{ txn.id }}/spending" class="inline-form">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <input type="text" name="category" list="spending-category-list"
-                     placeholder="category (optional)">
-              <button class="btn btn--small btn--secondary" type="submit">Just spending</button>
-            </form>
-            <form method="post" action="/bank/transactions/{{ txn.id }}/dismiss" class="inline-form">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <button class="btn-link" type="submit">Dismiss</button>
-            </form>
-          </div>
-        </li>
+
+    {% if pending_transactions %}
+    <h2>Pending</h2>
+    <ul class="txn-list mb-4">
+      {% for txn in pending_transactions %}
+        {% include "bank/_txn.html" %}
       {% endfor %}
     </ul>
+    {% endif %}
+
+    {% if posted_transactions %}
+    <h2>Posted</h2>
+    <ul class="txn-list">
+      {% for txn in posted_transactions %}
+        {% include "bank/_txn.html" %}
+      {% endfor %}
+    </ul>
+    {% endif %}
   {% else %}
     <div class="table-wrap empty-state">
-      Nothing to match — sync an account-linked connection to pull in recent transactions.
+      Nothing waiting. Sync a linked account to pull recent charges.
     </div>
   {% endif %}
 </main>

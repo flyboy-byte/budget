@@ -6,6 +6,27 @@
   <h1>Activity</h1>
   <p class="text-muted mt-0 mb-4">What's coming in, going out, or already ordered.</p>
 
+  <div class="money-stack mb-4">
+    <div class="money-stack__item">
+      <p class="money-stack__label">Out this week</p>
+      <p class="money-stack__value">{{ week_spent_cents | money }}</p>
+    </div>
+    <div class="money-stack__item">
+      <p class="money-stack__label">In this week</p>
+      <p class="money-stack__value">{{ week_in_cents | money }}</p>
+    </div>
+    <div class="money-stack__item">
+      <p class="money-stack__label">Bank inbox</p>
+      <p class="money-stack__value">{{ unmatched_bank_count }}</p>
+    </div>
+  </div>
+  {% if unmatched_bank_count %}
+  <div class="catchup-callout mb-4">
+    <p>{{ unmatched_bank_count }} bank charge{{ 's' if unmatched_bank_count != 1 }} waiting to be named</p>
+    <a class="btn btn--small" href="/bank/transactions">Open inbox</a>
+  </div>
+  {% endif %}
+
   <div class="hub-section">
     <div class="hub-section__head">
       <h2 class="mt-0">Purchases</h2>

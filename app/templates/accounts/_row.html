@@ -1,7 +1,12 @@
 <li class="manage-row" id="account-{{ account.id }}">
   <div class="manage-row__body">
     <p class="manage-row__name">{{ account.name }}</p>
-    <p class="manage-row__meta">{{ account.type }}</p>
+    <p class="manage-row__meta">
+      {{ account.type }}
+      {% if account.as_of %}
+        · {% if account.from_bank %}bank as of{% else %}updated{% endif %} {{ account.as_of | human_date }}
+      {% endif %}
+    </p>
   </div>
   <div class="manage-row__side">
     <div class="manage-row__value">{{ account.balance_cents | money }}</div>

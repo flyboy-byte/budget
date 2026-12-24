@@ -39,14 +39,30 @@ def list_debts(
         for debt in debts
     }
     incomplete_debt_ids = {debt["id"] for debt in debts if _is_incomplete(debt)}
+    today_iso = date.today().isoformat()
+    incomplete_debts = [debt for debt in debts if debt["id"] in incomplete_debt_ids]
+    overdue_debts = [
+        debt for debt in debts
+        if debt["id"] not in incomplete_debt_ids
+        and debt["next_due_date"]
+        and debt["next_due_date"] < today_iso
+    ]
+    current_debts = [
+        debt for debt in debts
+        if debt["id"] not in incomplete_debt_ids
+        and not (debt["next_due_date"] and debt["next_due_date"] < today_iso)
+    ]
     return templates.TemplateResponse(
         request,
         "debts/list.html",
         {
             "debts": debts,
+            "incomplete_debts": incomplete_debts,
+            "overdue_debts": overdue_debts,
+            "current_debts": current_debts,
             "debt_payoffs": payoffs,
             "incomplete_debt_ids": incomplete_debt_ids,
-            "today_iso": date.today().isoformat(),
+            "today_iso": today_iso,
             "csrf_token": csrf_token,
         },
     )

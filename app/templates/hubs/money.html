@@ -34,6 +34,18 @@
   </div>
   {% endif %}
 
+  <section class="card card--runway mb-4">
+    <p class="hero-stat__label">Cash runway</p>
+    <p class="mt-0 text-muted">What cash is left after each reserved item. Future paychecks are not included.</p>
+    <p class="hero-stat__value hero-stat__value--small">{{ cash_runway.ending_cents | money }}</p>
+    <p class="hero-stat__note">
+      After {{ cash_runway.steps | length }} reserved step{{ '' if cash_runway.steps | length == 1 else 's' }}
+      through {{ cash_runway.window_end | human_date }}.
+      {% if cash_runway.first_short_name %}{{ cash_runway.first_short_name }} is where cash runs out.{% endif %}
+    </p>
+    <p class="mt-2 mb-0"><a href="/">See the full walk on Today</a></p>
+  </section>
+
   <div class="hub-section">
     <div class="hub-section__head">
       <h2 class="mt-0">Accounts</h2>
@@ -48,7 +60,12 @@
       <li class="position-row">
         <div>
           <div class="position-row__name">{{ account.name }}</div>
-          <div class="position-row__meta">{{ account.type }}</div>
+          <div class="position-row__meta">
+            {{ account.type }}
+            {% if account.as_of %}
+              · {% if account.from_bank %}bank as of{% else %}updated{% endif %} {{ account.as_of | human_date }}
+            {% endif %}
+          </div>
         </div>
         <div class="position-row__value">{{ account.balance_cents | money }}</div>
       </li>
@@ -98,7 +115,7 @@
       <li class="position-row">
         <div>
           <div class="position-row__name">{{ bill.name }}</div>
-          <div class="position-row__meta">due {{ bill.due_date | human_date }}{% if bill.due_date < today_iso %} · overdue{% endif %}</div>
+          <div class="position-row__meta">{% if bill.due_date < today_iso %}overdue since{% else %}due{% endif %} {{ bill.due_date | human_date }}</div>
         </div>
         <div class="position-row__value">{{ bill.amount_cents | money }}</div>
       </li>

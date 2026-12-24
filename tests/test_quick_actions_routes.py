@@ -33,6 +33,24 @@ def get_csrf_token(client):
     return response.text.split('name="csrf_token" value="')[1].split('"')[0]
 
 
+def test_quick_spent_debits_default_account(client, db, user_id):
+    db.execute(
+        "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 10000)",
+        (user_id,),
+    )
+    db.commit()
+    csrf = get_csrf_token(client)
+
+    response = client.post(
+        "/today/spent",
+        data={"amount": "12.50", "memo": "Coffee", "category": "food", "csrf_token": csrf},
+    )
+    assert response.status_code == 200
+    assert "Spend recorded" in response.text
+    balance = db.execute("SELECT balance_cents FROM accounts WHERE user_id = ?", (user_id,)).fetchone()["balance_cents"]
+    assert balance == 8750
+
+
 def test_quick_update_balance(client, db, user_id):
     db.execute(
         "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 10000)",

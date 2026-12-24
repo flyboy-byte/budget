@@ -10,9 +10,16 @@
     your numbers, then use "Add this for real" if you want to keep it.
   </p>
 
+  <section class="card">
+    <p class="hero-stat__label">Safe to spend right now</p>
+    <p class="hero-stat__value hero-stat__value--small">{{ result.real.safe_to_spend_cents | money }}</p>
+    <p class="hero-stat__note">Cash already in accounts, minus reserved commitments. Future income is not in this number. The cash runway ends at {{ cash_runway.ending_cents | money }}.</p>
+  </section>
+
   <section class="card card--dashed">
     <p class="hero-stat__label">Forecast position (real, {{ forecast_window_days }}-day window)</p>
     <p class="hero-stat__value hero-stat__value--small">{{ result.real.forecast_position_cents | money }}</p>
+    <p class="hero-stat__note">This one includes future income. It is not the default number.</p>
   </section>
 
   {% if submitted %}

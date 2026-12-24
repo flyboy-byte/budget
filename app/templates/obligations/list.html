@@ -11,9 +11,20 @@
   <p class="text-muted mt-0 mb-4">Unpaid bills reserve cash as their due dates enter the window. The model only knows what you enter here.</p>
 
   {% if obligations %}
-  <ul class="manage-list" id="obligations-body">
-    {% for obligation in obligations %}{% include "obligations/_row.html" %}{% endfor %}
+  {% set overdue = obligations | selectattr('due_date', 'lt', today_iso) | list %}
+  {% set upcoming = obligations | rejectattr('due_date', 'lt', today_iso) | list %}
+  {% if overdue %}
+  <h2>Overdue</h2>
+  <ul class="manage-list mb-4" id="obligations-body">
+    {% for obligation in overdue %}{% include "obligations/_row.html" %}{% endfor %}
   </ul>
+  {% endif %}
+  {% if upcoming %}
+  <h2>Coming up</h2>
+  <ul class="manage-list"{% if not overdue %} id="obligations-body"{% endif %}>
+    {% for obligation in upcoming %}{% include "obligations/_row.html" %}{% endfor %}
+  </ul>
+  {% endif %}
   {% else %}
   <div class="table-wrap empty-state">No unpaid bills.</div>
   {% endif %}

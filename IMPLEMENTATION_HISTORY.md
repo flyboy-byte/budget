@@ -580,4 +580,23 @@ returned. Debt links stay on posted amount owed. A warned fetch does not dismiss
 pending rows, because an auth failure can return an empty list. Today, Money,
 and the digest now show an active connection's warning, age linked cash from the
 bank's own balance-date, and list pending charges. The available-balance toggle
-is gone. `calc.py` was not changed. Not deployed in this pass.
+is gone. `calc.py` was not changed. Deployed later the same day as `01df505`.
+
+## Runway, inbox, and event capture (2026-12-24)
+
+After the bank-truth deploy, the remaining gap was that the app still visualized
+a position without making the next action obvious. Similar self-hosted apps
+(Actual, Firefly III, Maybe, firefly-money, stoic-budget) are strong at
+transaction inboxes and payday forecasts. This app's distinct job is still
+reserved cash and safe-to-spend, so the pass borrowed the inbox and the running
+cash walk without turning the product into envelope bookkeeping.
+
+Today now walks cash through each reserved item in date order and ends on the
+same figure as safe-to-spend. Future income stays off that walk. A Sync now
+button pulls the bank from Today. **I spent** records a spend that the bank has
+not reflected yet and debits the default account; a later absolute sync replaces
+that debit. Posted bank charges land in an inbox with suggested matches and a
+one-tap spending action. Money shows account as-of dates. Bills and debts are
+grouped by urgency. Activity shows the week's in and out. `calc.py` was not
+changed. A production control API and QuickBooks were considered and left out.
+Not deployed in this pass.
