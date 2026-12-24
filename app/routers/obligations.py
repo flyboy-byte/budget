@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from app.deps import get_csrf_token, get_current_user_id, get_db, verify_csrf_token
 from app.money import parse_dollars_to_cents
 from app.repositories import obligations as repo
-from app.services.recurrence import advance_date
+from app.services.recurrence import next_after_settling
 from app.templating import templates
 
 router = APIRouter(prefix="/obligations")
@@ -126,7 +126,7 @@ def update_obligation(
         # Marking a recurring obligation paid doesn't just check a box and leave it
         # there — it rolls forward to the next occurrence, same row, per the
         # roll-forward model: one row is always "the next occurrence."
-        next_due_date = advance_date(due_date, recurrence_rule)
+        next_due_date = next_after_settling(due_date, recurrence_rule, date.today())
         updated = repo.update_obligation(
             db, user_id, obligation_id, name, category, parse_dollars_to_cents(amount),
             next_due_date, is_paid=0, is_recurring=1, recurrence_rule=recurrence_rule,

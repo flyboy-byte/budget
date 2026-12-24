@@ -119,6 +119,33 @@ def update_debt(
     return cur.rowcount > 0
 
 
+def update_next_due_date(conn: sqlite3.Connection, user_id: int, debt_id: int, next_due_date: str) -> bool:
+    """Catch-up path: move a debt's next due date without rewriting the rest of the row.
+    Does not bump updated_at — a due-date correction is not a fresh balance."""
+    cur = conn.execute(
+        "UPDATE debts SET next_due_date = ? WHERE user_id = ? AND id = ?",
+        (next_due_date, user_id, debt_id),
+    )
+    return cur.rowcount > 0
+
+
+def update_minimum_and_due(
+    conn: sqlite3.Connection,
+    user_id: int,
+    debt_id: int,
+    minimum_payment_cents: int,
+    next_due_date: str,
+) -> bool:
+    """Catch-up path for a debt that cannot reserve cash yet. Does not bump
+    updated_at — entering the minimum is not a fresh balance confirmation."""
+    cur = conn.execute(
+        """UPDATE debts SET minimum_payment_cents = ?, next_due_date = ?
+           WHERE user_id = ? AND id = ?""",
+        (minimum_payment_cents, next_due_date, user_id, debt_id),
+    )
+    return cur.rowcount > 0
+
+
 def update_balance(conn: sqlite3.Connection, user_id: int, debt_id: int, balance_cents: int) -> bool:
     """Quick-update path (bank sync's apply step) — changes only the balance, not the
     full record. Full edits (name/type/APR/minimum payment/etc.) still go through update_debt."""

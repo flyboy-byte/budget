@@ -108,6 +108,116 @@
     {% endif %}
   </section>
   {% endif %}
+
+  {% if needs_catchup and not is_first_run %}
+  <section class="card card--catchup">
+    <p class="hero-stat__label">Needs you</p>
+    <p class="mt-0 text-muted">These are why safe-to-spend may not match real life. Catch them up here.</p>
+
+    {% if bank_errors %}
+    <div class="alert alert--error mt-4">
+      {% for conn in bank_errors %}
+      <p class="mt-0{% if not loop.last %} mb-2{% endif %}">
+        Bank sync for {{ conn.label }} failed{% if conn.last_error %}: {{ conn.last_error }}{% endif %}.
+        <a href="/bank">Open bank sync</a>
+      </p>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if unmatched_bank_count %}
+    <p class="mt-4 mb-0">
+      <a href="/bank/transactions">{{ unmatched_bank_count }} bank transaction{{ 's' if unmatched_bank_count != 1 }} waiting to be sorted</a>
+    </p>
+    {% endif %}
+
+    {% if overdue_bills %}
+    <h2 class="catchup-heading">Overdue bills</h2>
+    <ul class="stale-row-list">
+      {% for bill in overdue_bills %}
+      <li class="stale-row" id="catchup-bill-{{ bill.id }}">
+        <span>{{ bill.name }} — {{ bill.amount_cents | money }} was due {{ bill.due_date | human_date }}</span>
+        <button class="btn-link" hx-post="/today/bill-paid/{{ bill.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-bill-{{ bill.id }}" hx-swap="outerHTML">Paid now</button>
+        <button class="btn-link" hx-post="/today/bill-settled/{{ bill.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-bill-{{ bill.id }}" hx-swap="outerHTML">Already settled</button>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="hero-stat__note">Paid now moves cash. Already settled only brings the due date current.</p>
+    {% endif %}
+
+    {% if overdue_income %}
+    <h2 class="catchup-heading">Income that should already have arrived</h2>
+    <ul class="stale-row-list">
+      {% for event in overdue_income %}
+      <li class="stale-row" id="catchup-income-{{ event.id }}">
+        <span>{{ event.source }} — {{ event.expected_amount_cents | money }} expected {{ event.expected_date | human_date }}</span>
+        <button class="btn-link" hx-post="/today/income-received/{{ event.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-income-{{ event.id }}" hx-swap="outerHTML">Received now</button>
+        <button class="btn-link" hx-post="/today/income-settled/{{ event.id }}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-target="#catchup-income-{{ event.id }}" hx-swap="outerHTML">Already received</button>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if overdue_debts %}
+    <h2 class="catchup-heading">Debt due dates in the past</h2>
+    <ul class="stale-row-list">
+      {% for debt in overdue_debts %}
+      <li class="stale-row">
+        <span>{{ debt.name }} — next due {{ debt.next_due_date | human_date }}</span>
+        <form class="inline-form catchup-due" hx-post="/today/debt-due/{{ debt.id }}" hx-target="closest li" hx-swap="outerHTML">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="date" name="next_due_date" required aria-label="Next due date for {{ debt.name }}">
+          <button class="btn-link" type="submit">Set next due</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if incomplete_debts %}
+    <h2 class="catchup-heading">Debts that aren't reserved yet</h2>
+    <p class="mt-0 text-muted">A missing minimum or due date means this debt doesn't reduce safe-to-spend.</p>
+    <ul class="stale-row-list">
+      {% for debt in incomplete_debts %}
+      <li class="stale-row">
+        <span>{{ debt.name }} — {{ debt.balance_cents | money }}{% if debt.minimum_payment_cents == 0 %} · no minimum{% endif %}{% if not debt.next_due_date %} · no due date{% endif %}</span>
+        <form class="inline-form catchup-terms" hx-post="/today/debt-terms/{{ debt.id }}" hx-target="closest li" hx-swap="outerHTML">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="number" step="0.01" min="0.01" name="minimum_payment" required
+                 placeholder="Minimum $" aria-label="Minimum payment for {{ debt.name }}"
+                 {% if debt.minimum_payment_cents %}value="{{ '%.2f'|format(debt.minimum_payment_cents / 100) }}"{% endif %}>
+          <input type="date" name="next_due_date" required aria-label="Next due date for {{ debt.name }}"
+                 {% if debt.next_due_date %}value="{{ debt.next_due_date }}"{% endif %}>
+          <button class="btn-link" type="submit">Save terms</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if stale_debts %}
+    <h2 class="catchup-heading">Debt balances not updated lately</h2>
+    <p class="mt-0 text-muted">These don't change safe-to-spend. They do change total debt.</p>
+    <ul class="stale-row-list">
+      {% for row in stale_debts %}
+      <li class="stale-row">
+        <span>{{ row.name }} {% if row.days is none %}has no readable last-updated date{% else %}last updated {{ row.days }} day{{ 's' if row.days != 1 else '' }} ago{% endif %}</span>
+        <form class="inline-form" hx-post="/today/balance" hx-target="#stale-debt-{{ row.id }}" hx-swap="innerHTML">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="target" value="debt:{{ row.id }}">
+          <input type="hidden" name="mode" value="set">
+          <input type="number" step="0.01" min="0" name="amount"
+                 placeholder="{{ '%.2f'|format(row.balance_cents / 100) }}" required
+                 aria-label="Current balance for {{ row.name }}">
+          <button class="btn-link" type="submit">Update</button>
+        </form>
+        <span id="stale-debt-{{ row.id }}"></span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endif %}
   </div>
 
   <div class="dashboard-rail">
@@ -135,8 +245,9 @@
     </ol>
   </div>
   {% else %}
-  <div class="{{ 'dim-stale' if is_stale }}">
-  {% if is_stale %}<p class="hero-stat__note mt-0">{% if stale_oldest_days is none %}last update unknown{% else %}as of {{ stale_oldest_days }} day{{ 's' if stale_oldest_days != 1 else '' }} ago{% endif %}</p>{% endif %}
+  <div class="{{ 'dim-stale' if rail_stale }}">
+  {% if is_stale %}<p class="hero-stat__note mt-0">{% if stale_oldest_days is none %}last update unknown{% else %}as of {{ stale_oldest_days }} day{{ 's' if stale_oldest_days != 1 else '' }} ago{% endif %}</p>
+  {% elif stale_debts %}<p class="hero-stat__note mt-0">Debt balances are old. Safe-to-spend uses cash on hand, not these balances.</p>{% endif %}
   <div class="card mt-0">
     <div class="compare-grid">
       <div>

@@ -18,6 +18,8 @@ from app.money import format_cents, parse_dollars_to_cents
 from app.repositories import accounts as accounts_repo
 from app.repositories import committed_purchases as purchases_repo
 from app.repositories import debts as debts_repo
+from app.repositories import income_events as income_repo
+from app.repositories import obligations as obligations_repo
 from app.routers.dashboard import build_dashboard_context
 from app.services import bills, payments, whatif
 from app.templating import templates
@@ -39,6 +41,27 @@ def _summary_fragment(request: Request, db: sqlite3.Connection, user_id: int) ->
 
 def _response(request: Request, db: sqlite3.Connection, user_id: int, confirmation: str) -> HTMLResponse:
     return HTMLResponse(confirmation + _summary_fragment(request, db, user_id))
+
+
+def _schedule_fragment(request: Request, db: sqlite3.Connection, user_id: int) -> str:
+    """The bill and income quick lists sit outside #dashboard-summary so a typed
+    form elsewhere on Today is not wiped. A catch-up action still has to refresh
+    them, or the list keeps showing the due date from before the tap."""
+    context = {
+        "request": request,
+        "csrf_token": get_csrf_token(request, db),
+        "today_iso": date.today().isoformat(),
+        "quick_bills": obligations_repo.list_obligations(db, user_id),
+        "quick_income_events": income_repo.list_income_events(db, user_id),
+        "oob": True,
+    }
+    bills = templates.get_template("partials/_quick_bills.html").render(context)
+    income = templates.get_template("partials/_quick_income.html").render(context)
+    return bills + income
+
+
+def _schedule_response(request: Request, db: sqlite3.Connection, user_id: int) -> HTMLResponse:
+    return HTMLResponse(_summary_fragment(request, db, user_id) + _schedule_fragment(request, db, user_id))
 
 
 @router.post("/balance", dependencies=[Depends(verify_csrf_token)])
@@ -134,9 +157,21 @@ def quick_mark_bill_paid(
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     db.commit()
-    # this button's own hx-target/hx-swap removes just its row; the OOB summary
-    # fragment still needs to ride along in the same response to refresh safe-to-spend
-    return _response(request, db, user_id, "")
+    return _schedule_response(request, db, user_id)
+
+
+@router.post("/bill-settled/{obligation_id}", dependencies=[Depends(verify_csrf_token)])
+def quick_settle_bill(
+    request: Request,
+    obligation_id: int,
+    user_id: int = Depends(get_current_user_id),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    updated = bills.settle_obligation_already_done(db, user_id, obligation_id)
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    db.commit()
+    return _schedule_response(request, db, user_id)
 
 
 @router.post("/afford", dependencies=[Depends(verify_csrf_token)])
@@ -175,6 +210,62 @@ def quick_mark_income_received(
     db: sqlite3.Connection = Depends(get_db),
 ):
     updated = bills.mark_income_received(db, user_id, income_event_id)
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    db.commit()
+    return _schedule_response(request, db, user_id)
+
+
+@router.post("/income-settled/{income_event_id}", dependencies=[Depends(verify_csrf_token)])
+def quick_settle_income(
+    request: Request,
+    income_event_id: int,
+    user_id: int = Depends(get_current_user_id),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    updated = bills.settle_income_already_done(db, user_id, income_event_id)
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    db.commit()
+    return _schedule_response(request, db, user_id)
+
+
+@router.post("/debt-due/{debt_id}", dependencies=[Depends(verify_csrf_token)])
+def quick_set_debt_due(
+    request: Request,
+    debt_id: int,
+    next_due_date: str = Form(...),
+    user_id: int = Depends(get_current_user_id),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    try:
+        date.fromisoformat(next_due_date)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST)
+    updated = debts_repo.update_next_due_date(db, user_id, debt_id, next_due_date)
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    db.commit()
+    return _response(request, db, user_id, "")
+
+
+@router.post("/debt-terms/{debt_id}", dependencies=[Depends(verify_csrf_token)])
+def quick_set_debt_terms(
+    request: Request,
+    debt_id: int,
+    minimum_payment: str = Form(...),
+    next_due_date: str = Form(...),
+    user_id: int = Depends(get_current_user_id),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    try:
+        date.fromisoformat(next_due_date)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST)
+    minimum_cents = parse_dollars_to_cents(minimum_payment)
+    if minimum_cents <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST)
+    updated = debts_repo.update_minimum_and_due(db, user_id, debt_id, minimum_cents, next_due_date)
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     db.commit()

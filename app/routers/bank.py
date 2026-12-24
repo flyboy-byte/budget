@@ -34,9 +34,9 @@ router = APIRouter(prefix="/bank")
 # to see 3-4 occurrences of a monthly bill (detection needs at least 2 to compute a
 # gap at all), without asking a bridge for a year of data it may refuse or stall on.
 _SCAN_HISTORY_DAYS = 120
-# Generous relative to the 15s interactive default: this pulls far more data than a
-# routine sync, and the user pressed a button and is watching a spinner for it.
-_SCAN_TIMEOUT = 60.0
+# Same ceiling as a routine sync: the bridge can hold the request for about 80
+# seconds before it answers or redirects. The scan also pulls a wider history.
+_SCAN_TIMEOUT = 100.0
 
 
 def _now_iso() -> str:

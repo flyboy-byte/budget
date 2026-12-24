@@ -132,13 +132,16 @@ def test_marking_recurring_obligation_paid_rolls_forward(client, db, user_id):
 
     row = db.execute("SELECT * FROM obligations WHERE id = ?", (obligation_id,)).fetchone()
     assert row["is_paid"] == 0
-    assert row["due_date"] == "2026-08-15"
+    from datetime import date
+    from app.services.recurrence import next_after_settling
+    assert row["due_date"] == next_after_settling("2026-07-15", "monthly", date.today())
     assert row["paid_date"] is not None
 
     # still shows up in the active list, since it's now next month's occurrence
     response = client.get("/obligations")
     assert f'id="obligation-{obligation_id}"' in response.text
-    assert "15 Aug" in response.text
+    rolled = date.fromisoformat(row["due_date"])
+    assert rolled.strftime("%-d %b") in response.text
 
 
 def test_marking_non_recurring_obligation_paid_does_not_roll_forward(client, db, user_id):

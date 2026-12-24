@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from app.deps import get_csrf_token, get_current_user_id, get_db, verify_csrf_token
 from app.money import parse_dollars_to_cents
 from app.repositories import income_events as repo
-from app.services.recurrence import advance_date
+from app.services.recurrence import next_after_settling
 from app.templating import templates
 
 router = APIRouter(prefix="/income-events")
@@ -121,7 +121,7 @@ def update_income_event(
     if received and recurring and recurrence_rule:
         # Marking a recurring paycheck received rolls it forward to the next
         # occurrence, same row — matches the obligations roll-forward model.
-        next_expected_date = advance_date(expected_date, recurrence_rule)
+        next_expected_date = next_after_settling(expected_date, recurrence_rule, date.today())
         updated = repo.update_income_event(
             db, user_id, income_event_id, source, parse_dollars_to_cents(amount),
             next_expected_date, confidence, is_received=0,

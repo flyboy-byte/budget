@@ -1,0 +1,18 @@
+<div id="quick-income-panel"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% if quick_income_events %}
+  <div id="quick-income-list">
+    {% for event in quick_income_events %}
+    <div class="flex-between mb-2" id="quick-income-{{ event.id }}">
+      <span>{{ event.source }} — {{ event.expected_amount_cents | money }} expected {{ event.expected_date | human_date }}{% if event.expected_date < today_iso %} · overdue{% endif %}</span>
+      <button
+        class="btn-link"
+        hx-post="/today/income-received/{{ event.id }}"
+        hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
+        hx-swap="none">Received</button>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-muted">Nothing expected right now.</p>
+  {% endif %}
+</div>

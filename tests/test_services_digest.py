@@ -163,6 +163,54 @@ def test_raises_on_non_2xx_response(db, user_id, monkeypatch):
         digest.send_digest(db, user_id, TODAY, transport=_mock_client(handler))
 
 
+def test_digest_leads_with_catchup_when_a_bill_is_overdue(db, user_id, monkeypatch):
+    from app.repositories import obligations as obligations_repo
+
+    monkeypatch.setattr(config, "RESEND_API_KEY", "test-key")
+    accounts_repo.create_account(db, user_id, "Checking", "checking", 100000)
+    obligations_repo.create_obligation(db, user_id, "Rent", "housing", 90000, "2026-07-01")
+    settings_repo.upsert(db, user_id, "digest_email", "alice@example.com")
+    db.commit()
+
+    captured = {}
+
+    def handler(request):
+        import json
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"id": "abc"})
+
+    digest.send_digest(db, user_id, TODAY, transport=_mock_client(handler))
+    text = captured["body"]["text"]
+    assert text.startswith("NEEDS YOU")
+    assert "Overdue bills still open: Rent." in text
+    assert captured["body"]["subject"].startswith("Budget: needs a catch-up")
+
+
+def test_digest_old_debt_does_not_claim_safe_to_spend_is_stale(db, user_id, monkeypatch):
+    monkeypatch.setattr(config, "RESEND_API_KEY", "test-key")
+    accounts_repo.create_account(db, user_id, "Checking", "checking", 100000)
+    db.execute(
+        """INSERT INTO debts (user_id, name, type, balance_cents, interest_status, minimum_payment_cents, next_due_date, updated_at)
+           VALUES (?, 'Card', 'credit_card', 20000, 'accruing', 2500, '2099-01-01', '2020-01-01T00:00:00.000000Z')""",
+        (user_id,),
+    )
+    settings_repo.upsert(db, user_id, "digest_email", "alice@example.com")
+    db.commit()
+
+    captured = {}
+
+    def handler(request):
+        import json
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"id": "abc"})
+
+    digest.send_digest(db, user_id, TODAY, transport=_mock_client(handler))
+    text = captured["body"]["text"]
+    assert "Debt balances haven't been updated (Card)." in text
+    assert "safe-to-spend uses cash on hand" in text
+    assert "running on old numbers" not in text
+
+
 def test_digest_includes_next_due_payment(db, user_id, monkeypatch):
     from app.repositories import obligations as obligations_repo
 

@@ -14,13 +14,14 @@ bank_sync.mark_transaction_matched marks the staging row 'matched' and links it 
 the ledger row so it can't be re-matched or accidentally reset by a resync.
 """
 import sqlite3
+from datetime import date
 
 from app.repositories import accounts as accounts_repo
 from app.repositories import bank_sync as bank_sync_repo
 from app.repositories import committed_purchases as purchases_repo
 from app.repositories import obligations as obligations_repo
 from app.repositories import transactions as transactions_repo
-from app.services.recurrence import advance_date
+from app.services.recurrence import next_after_settling
 
 
 def confirm_obligation_match(
@@ -36,7 +37,9 @@ def confirm_obligation_match(
     link = bank_sync_repo.get_link(conn, user_id, staging["bank_account_link_id"])
 
     if obligation["is_recurring"] and obligation["recurrence_rule"]:
-        next_due_date = advance_date(obligation["due_date"], obligation["recurrence_rule"])
+        next_due_date = next_after_settling(
+            obligation["due_date"], obligation["recurrence_rule"], date.today()
+        )
         updated = obligations_repo.update_obligation(
             conn, user_id, obligation_id,
             obligation["name"], obligation["category"], obligation["amount_cents"],

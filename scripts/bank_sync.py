@@ -50,11 +50,9 @@ def _large_transaction_threshold_cents(conn, user_id: int) -> int:
     return int(raw)
 
 
-# Unattended, nothing waiting on the response, so it can afford to be much more
-# patient than the interactive UI sync route -- confirmed 2026-08-26 against real
-# production logs that one connection's SimpleFIN bridge regularly needed longer
-# than the UI route's 15s specifically at this cron's 6am run time.
-_CRON_TIMEOUT = 45.0
+# Same patience as the interactive sync. The bridge can hold GET /accounts for
+# about 80 seconds before it answers or redirects; 45s was cutting that off.
+_CRON_TIMEOUT = 100.0
 _RETRY_DELAY_SECONDS = 15
 
 

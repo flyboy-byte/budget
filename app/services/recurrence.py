@@ -7,6 +7,22 @@ from datetime import date, timedelta
 RECURRENCE_RULES = ("weekly", "biweekly", "monthly", "yearly")
 
 
+def next_after_settling(date_str: str, rule: str, today: date) -> str:
+    """Roll a settled occurrence forward to the next date strictly after `today`.
+
+    One payment (or one "already settled" catch-up) always moves the schedule at
+    least one cycle. If the stored date is months behind, keep advancing until the
+    next occurrence is in the future — otherwise a returning user has to tap Paid
+    once per missed cycle, and the bill stays overdue the whole time.
+    """
+    nxt = advance_date(date_str, rule)
+    for _ in range(600):
+        if date.fromisoformat(nxt) > today:
+            return nxt
+        nxt = advance_date(nxt, rule)
+    raise ValueError(f"recurrence {rule!r} did not advance past {today.isoformat()}")
+
+
 def advance_date(date_str: str, rule: str) -> str:
     """'2026-07-15' + 'monthly' -> '2026-08-15'. Clamps day-of-month/leap-day
     overflow (Jan 31 + monthly -> Feb 28/29, not Mar 3)."""

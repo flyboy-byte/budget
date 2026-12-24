@@ -314,3 +314,58 @@ def test_fetch_accounts_rejects_untrusted_host():
 
     with pytest.raises(SimpleFinError):
         fetch_accounts("http://key:secret@127.0.0.1:5758", transport=_mock_client(handler))
+
+
+def test_fetch_accounts_follows_bridge_redirect_and_keeps_auth():
+    access_url = "https://mykey:mysecret@bridge.simplefin.org/simplefin"
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        auth_header = request.headers.get("authorization")
+        assert auth_header is not None
+        assert base64.b64decode(auth_header.partition(" ")[2]).decode() == "mykey:mysecret"
+        if len(calls) == 1:
+            return httpx.Response(307, headers={"location": "/simplefin/accounts?pending=1"})
+        assert request.url.path == "/simplefin/accounts"
+        assert request.url.params["pending"] == "1"
+        return httpx.Response(200, json=_ACCOUNTS_RESPONSE)
+
+    result = fetch_accounts(access_url, transport=_mock_client(handler))
+    assert len(calls) == 2
+    assert result.accounts[0]["balance_cents"] == 123456
+
+
+def test_fetch_accounts_refuses_redirect_off_the_allowlist():
+    def handler(request):
+        if request.url.host != "bridge.simplefin.org":
+            raise AssertionError("must not follow a redirect off the allowlist")
+        return httpx.Response(307, headers={"location": "https://evil.example/accounts"})
+
+    with pytest.raises(SimpleFinError, match="untrusted host"):
+        fetch_accounts("https://key:secret@bridge.simplefin.org/simplefin", transport=_mock_client(handler))
+
+
+def test_fetch_accounts_stops_after_too_many_redirects():
+    def handler(request):
+        return httpx.Response(307, headers={"location": "/simplefin/accounts"})
+
+    with pytest.raises(SimpleFinError, match="307"):
+        fetch_accounts("https://key:secret@bridge.simplefin.org/simplefin", transport=_mock_client(handler))
+
+
+def test_fetch_accounts_keeps_start_date_when_redirect_drops_it():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.params.get("start-date"))
+        if len(seen) == 1:
+            return httpx.Response(307, headers={"location": "/simplefin/accounts"})
+        return httpx.Response(200, json={"accounts": [], "errlist": []})
+
+    fetch_accounts(
+        "https://key:secret@bridge.simplefin.org/simplefin",
+        transport=_mock_client(handler),
+        start_date=1700000000,
+    )
+    assert seen == ["1700000000", "1700000000"]

@@ -215,6 +215,9 @@ dataclass layer — `sqlite3.Row` proved sufficient throughout, never added.
 - `app/services/recurrence.py` — pure-stdlib date math (weekly/biweekly/monthly/yearly,
   with day-of-month/leap-day clamping) for rolling a recurring obligation/income event
   forward. `app/services/bills.py` builds on it for the `/today` quick-actions screen.
+  Settling a recurring item rolls it to the next occurrence after today, not merely
+  one cycle, and the catch-up actions that mean "this already happened" do not move
+  cash or write the ledger.
 - `app/sparkline.py` — hand-rolled inline SVG trend line.
 - `app/services/payments.py` — orchestrates recording a payment against a committed
   purchase from the `/today` quick-payment form: calls
@@ -222,7 +225,10 @@ dataclass layer — `sqlite3.Row` proved sufficient throughout, never added.
   `transactions` row.
 - `app/services/bank_sync.py` — SimpleFIN Bridge HTTP client (`claim_setup_token`/
   `fetch_accounts`), pure functions, no DB access, SSRF-hardened via an exact-hostname
-  allowlist. Tested fully offline via `httpx.MockTransport`. `fetch_accounts` parses
+  allowlist. Tested fully offline via `httpx.MockTransport`. `GET /accounts` may
+  be held by the bridge and then answered with a redirect to the same request;
+  `fetch_accounts` waits up to 100s and follows that redirect only when the next
+  URL is still an allowlisted SimpleFIN host. `fetch_accounts` parses
   both SimpleFIN's `balance` (posted/ledger) and optional `available-balance` (posted
   minus pending holds) fields. Which one gets applied is decided in
   `app/routers/bank.py::sync_connection`/`scripts/bank_sync.py::sync_connection`, not
@@ -340,6 +346,26 @@ back a confirmation plus an out-of-band-swapped refresh of the whole summary sec
 safe-to-spend, sparkline, debt priority all update in place, no navigation, no lost
 scroll position. Three of these (bill paid, purchase payment, income received) also
 debit/credit the default account and log a `transactions` row.
+
+When the schedule or the bank connection has fallen behind, Today shows a
+**Needs you** card under the hero, so the safe-to-spend number stays first.
+Overdue bills and income can be marked **Paid now** / **Received now** (cash
+moves, ledger row written) or **Already settled** / **Already received**
+(schedule only — no balance change, no ledger row), for money that already moved
+while the app was unused. Settling a recurring item rolls it to the next
+occurrence strictly after today, so a bill months overdue does not stay overdue
+after one tap. The bill and income quick lists refresh with that same response.
+A debt whose `next_due_date` is in the past can be given a new date from the
+same card. A debt missing a minimum payment or due date can have both set there,
+because a zero minimum reserves nothing. Bank-sync errors and unmatched
+transactions are linked from that card. None of this changes the reserved-cash
+formulas in `calc.py`.
+
+The headline **Stale** badge is about account balances only. Safe-to-spend is
+cash on hand minus reserved commitments; a debt balance does not enter that
+number. An old debt balance is listed on Needs you and dims the position rail,
+and the digest says total debt may be old, without claiming safe-to-spend is
+running on old cash.
 
 Dashboard shows: cash on hand, total debt, net position, reserved cash, safe-to-spend
 (with an On track/Negative badge and the sparkline), next paycheck, next due payment,

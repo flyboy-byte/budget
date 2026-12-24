@@ -315,7 +315,9 @@ def test_quick_mark_bill_paid_recurring_rolls_forward(client, db, user_id):
     assert response.status_code == 200
     row = db.execute("SELECT is_paid, due_date FROM obligations WHERE id = ?", (obligation_id,)).fetchone()
     assert row["is_paid"] == 0
-    assert row["due_date"] == "2026-08-15"
+    from datetime import date
+    from app.services.recurrence import next_after_settling
+    assert row["due_date"] == next_after_settling("2026-07-15", "monthly", date.today())
 
 
 def test_quick_mark_bill_paid_nonexistent_returns_404(client, db, user_id):
@@ -377,7 +379,70 @@ def test_quick_mark_income_received_recurring_rolls_forward(client, db, user_id)
     assert response.status_code == 200
     row = db.execute("SELECT is_received, expected_date FROM income_events WHERE id = ?", (event_id,)).fetchone()
     assert row["is_received"] == 0
-    assert row["expected_date"] == "2026-07-29"
+    from datetime import date
+    from app.services.recurrence import next_after_settling
+    assert row["expected_date"] == next_after_settling("2026-07-15", "biweekly", date.today())
+
+
+def test_quick_settle_bill_does_not_change_balance(client, db, user_id):
+    db.execute(
+        "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 100000)",
+        (user_id,),
+    )
+    db.execute(
+        """INSERT INTO obligations (user_id, name, category, amount_cents, due_date, is_recurring, recurrence_rule)
+           VALUES (?, 'Rent', 'housing', 90000, '2020-01-15', 1, 'monthly')""",
+        (user_id,),
+    )
+    db.commit()
+    obligation_id = db.execute("SELECT id FROM obligations WHERE user_id = ?", (user_id,)).fetchone()["id"]
+    csrf = get_csrf_token(client)
+
+    response = client.post(f"/today/bill-settled/{obligation_id}", data={"csrf_token": csrf})
+    assert response.status_code == 200
+    balance = db.execute("SELECT balance_cents FROM accounts WHERE user_id = ?", (user_id,)).fetchone()["balance_cents"]
+    assert balance == 100000
+    row = db.execute("SELECT due_date, is_paid FROM obligations WHERE id = ?", (obligation_id,)).fetchone()
+    assert row["is_paid"] == 0
+    from datetime import date
+    assert row["due_date"] > date.today().isoformat()
+    assert db.execute("SELECT count(*) AS n FROM transactions WHERE user_id = ?", (user_id,)).fetchone()["n"] == 0
+    assert 'id="quick-bills-panel"' in response.text
+    assert "hx-swap-oob" in response.text
+    assert "2020-01-15" not in response.text
+    page = client.get("/")
+    assert "Rent" in page.text
+    assert "overdue" not in page.text.split("Mark a bill paid", 1)[1].split("Mark income received", 1)[0]
+
+
+def test_quick_debt_terms_sets_minimum_without_touching_balance(client, db, user_id):
+    db.execute(
+        "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 100000)",
+        (user_id,),
+    )
+    db.execute(
+        """INSERT INTO debts (user_id, name, type, balance_cents, interest_status, minimum_payment_cents)
+           VALUES (?, 'Card', 'credit_card', 20000, 'accruing', 0)""",
+        (user_id,),
+    )
+    db.commit()
+    debt_id = db.execute("SELECT id FROM debts WHERE user_id = ?", (user_id,)).fetchone()["id"]
+    before = db.execute("SELECT balance_cents, updated_at FROM debts WHERE id = ?", (debt_id,)).fetchone()
+    csrf = get_csrf_token(client)
+
+    response = client.post(
+        f"/today/debt-terms/{debt_id}",
+        data={"csrf_token": csrf, "minimum_payment": "25.00", "next_due_date": "2099-02-01"},
+    )
+    assert response.status_code == 200
+    row = db.execute(
+        "SELECT balance_cents, minimum_payment_cents, next_due_date, updated_at FROM debts WHERE id = ?",
+        (debt_id,),
+    ).fetchone()
+    assert row["minimum_payment_cents"] == 2500
+    assert row["next_due_date"] == "2099-02-01"
+    assert row["balance_cents"] == before["balance_cents"]
+    assert row["updated_at"] == before["updated_at"]
 
 
 def test_quick_mark_income_received_nonexistent_returns_404(client, db, user_id):

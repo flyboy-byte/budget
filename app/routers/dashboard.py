@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app.deps import get_current_user_id, get_db
 from app.repositories import accounts as accounts_repo
+from app.repositories import bank_sync as bank_sync_repo
 from app.repositories import committed_purchases as purchases_repo
 from app.repositories import debts as debts_repo
 from app.repositories import income_events as income_repo
@@ -34,60 +35,51 @@ def _row_age(row: sqlite3.Row) -> timedelta | None:
     return datetime.now(timezone.utc) - updated_at
 
 
-def _balance_freshness(accounts: list[sqlite3.Row], debts: list[sqlite3.Row], threshold_days: int) -> dict:
-    """Whether the headline number has a basis to be shown at full confidence.
-    Mirrors hubs.py's _is_stale_row (same updated_at field, bumped on every real
-    write — manual edit, quick balance update, bank-sync apply) but reports ages
-    rather than a bool, since the stale callout has to name which accounts and how
-    old. A distinct, tighter, settings-backed threshold from the Money hub's fixed
-    30-day badge — this one gates whether the *headline number* gets shown at full
-    confidence, a stricter bar than "worth a nudge on a list page"."""
+def _stale_rows(rows: list[tuple[str, sqlite3.Row]], threshold_days: int) -> list[dict]:
+    """Rows whose updated_at is older than the threshold, oldest first.
+    An unreadable timestamp counts as stale and sorts first, without a made-up age."""
     threshold = timedelta(days=threshold_days)
-    # Coarse-tracking debts (PLAN.md §3, per-debt flag) are exempt entirely -- a
-    # high-churn debt is realistically only updated statement-to-statement, so its
-    # age shouldn't dim the whole dashboard or count toward "last real update" either.
-    tracked_debts = [d for d in debts if not d["coarse_tracking"]]
-    # Tagged with kind so the stale callout can render an inline quick-update
-    # control per row (PLAN.md §3's reconciliation-screen idea, folded into the
-    # existing stale alert instead of a separate page -- see that item's DONE note).
-    rows = [("account", row) for row in accounts] + [("debt", row) for row in tracked_debts]
-    ages = [(kind, row, _row_age(row)) for kind, row in rows]
-    # age is None for an unreadable updated_at -- stale (we can't show it as current),
-    # but sorted to the top and rendered without a day count rather than given a
-    # made-up one.
-    stale = sorted(
-        ((kind, row, age) for kind, row, age in ages if age is None or age > threshold),
-        key=lambda triple: -(triple[2].total_seconds() if triple[2] is not None else float("inf")),
-    )
+    aged = []
+    for kind, row in rows:
+        age = _row_age(row)
+        if age is None or age > threshold:
+            aged.append((kind, row, age))
+    aged.sort(key=lambda triple: -(triple[2].total_seconds() if triple[2] is not None else float("inf")))
+    return [
+        {
+            "kind": kind,
+            "id": row["id"],
+            "name": row["name"],
+            "days": age.days if age is not None else None,
+            "balance_cents": row["balance_cents"],
+        }
+        for kind, row, age in aged
+    ]
+
+
+def _balance_freshness(accounts: list[sqlite3.Row], threshold_days: int) -> dict:
+    """Whether the headline number has a basis to be shown at full confidence.
+
+    Safe-to-spend is cash on hand minus reserved commitments. Debt balances do
+    not enter that number — only minimum payments do — so an old debt balance
+    must not mute the headline or claim the number is running on old cash.
+    Account ages use the same updated_at field as hubs.py, with the tighter
+    settings-backed threshold, because this gate is about the headline itself.
+    """
+    stale = _stale_rows([("account", row) for row in accounts], threshold_days)
     if not stale:
         return {"is_stale": False}
-    # The most recent updated_at across every account/debt, not just the stale ones --
-    # this is "the last day anything real happened," used by the sparkline (STATE_SPEC's
-    # "solid up to its last real snapshot, then dashed") to know where real data ends and
-    # repeated-frozen-number snapshots begin. A day-precision approximation: a snapshot
-    # can still shift slightly from pure date-window effects (a bill rolling into/out of
-    # the reserved window) with no balance edit at all -- not itemized further here, same
-    # as the original §1.1 scoping note.
-    # Only timestamps we could actually parse can speak to "the last day anything real
-    # happened" -- an unreadable one tells us nothing, so it must not win this max().
+    # Sparkline dashing uses the last day an account balance actually changed.
+    # A snapshot can still shift from a bill rolling into the reserved window
+    # with no balance edit; that is not itemized further here.
     freshest_updated_at = max(
-        (row["updated_at"] for _, row in rows if dates.parse_db_timestamp(row["updated_at"])),
+        (row["updated_at"] for row in accounts if dates.parse_db_timestamp(row["updated_at"])),
         default=None,
     )
-    oldest_age = stale[0][2]
     return {
         "is_stale": True,
-        "stale_oldest_days": oldest_age.days if oldest_age is not None else None,
-        "stale_rows": [
-            {
-                "kind": kind,
-                "id": row["id"],
-                "name": row["name"],
-                "days": age.days if age is not None else None,
-                "balance_cents": row["balance_cents"],
-            }
-            for kind, row, age in stale
-        ],
+        "stale_oldest_days": stale[0]["days"],
+        "stale_rows": stale,
         "last_real_update_date": freshest_updated_at[:10] if freshest_updated_at else None,
     }
 
@@ -186,7 +178,11 @@ def _negative_crossing_narrative(
         return None
 
     due_date, name = crossing
-    sentence = f"{name} clears {dates.human_date(due_date, today)} and takes you under."
+    when = dates.human_date(due_date, today)
+    if due_date < today.isoformat():
+        sentence = f"{name} was due {when} and is still uncovered."
+    else:
+        sentence = f"{name} clears {when} and takes you under."
     if paycheck is not None:
         sentence += f" Paycheck lands {dates.human_date(paycheck['expected_date'], today)}."
     return sentence
@@ -257,7 +253,13 @@ def build_dashboard_context(db: sqlite3.Connection, user_id: int) -> dict:
     stale_threshold_days = int(
         saved_settings.get("stale_balance_threshold_days", calc.DEFAULT_SETTINGS["stale_balance_threshold_days"])
     )
-    freshness = _balance_freshness(accounts, debt_priority_rows, stale_threshold_days)
+    freshness = _balance_freshness(accounts, stale_threshold_days)
+    # Coarse-tracking debts stay exempt: a high-churn card is only updated
+    # statement to statement, and its balance still does not feed safe-to-spend.
+    stale_debts = _stale_rows(
+        [("debt", row) for row in debts_repo.list_debts(db, user_id) if not row["coarse_tracking"]],
+        stale_threshold_days,
+    )
 
     cash_on_hand_cents = calc.cash_on_hand(db, user_id)
     reserved_cash_cents = calc.reserved_cash(db, user_id, window_end)
@@ -268,6 +270,34 @@ def build_dashboard_context(db: sqlite3.Connection, user_id: int) -> dict:
         cash_on_hand_cents, reserved_cash_cents, obligations_reserved_cents,
         debts_reserved_cents, purchases_reserved_cents, safe_to_spend_cents,
         freshness["is_stale"],
+    )
+
+    today_iso = today.isoformat()
+    overdue_bills = [
+        row for row in obligations_repo.list_obligations(db, user_id) if row["due_date"] < today_iso
+    ]
+    overdue_income = [
+        row for row in income_repo.list_income_events(db, user_id) if row["expected_date"] < today_iso
+    ]
+    all_debts = debts_repo.list_debts(db, user_id)
+    incomplete_debts = [
+        row for row in all_debts
+        if row["minimum_payment_cents"] == 0 or row["next_due_date"] is None
+    ]
+    incomplete_ids = {row["id"] for row in incomplete_debts}
+    # A debt with no minimum is already listed as incomplete, with a form that
+    # sets both the minimum and the due date. Don't also ask for a date alone.
+    overdue_debts = [
+        row for row in all_debts
+        if row["id"] not in incomplete_ids and row["next_due_date"] and row["next_due_date"] < today_iso
+    ]
+    bank_errors = [
+        row for row in bank_sync_repo.list_connections(db, user_id) if row["status"] == "error"
+    ]
+    unmatched_bank_count = len(bank_sync_repo.list_unmatched_transactions(db, user_id))
+    needs_catchup = bool(
+        overdue_bills or overdue_income or overdue_debts or incomplete_debts
+        or bank_errors or unmatched_bank_count or stale_debts
     )
 
     paycheck = calc.next_paycheck(db, user_id, today)
@@ -300,6 +330,16 @@ def build_dashboard_context(db: sqlite3.Connection, user_id: int) -> dict:
         "trend_delta_cents": trend_delta_cents,
         "trend_days": len(recent_snapshots),
         "change_narrative": change_narrative,
+        "today_iso": today_iso,
+        "overdue_bills": overdue_bills,
+        "overdue_income": overdue_income,
+        "overdue_debts": overdue_debts,
+        "incomplete_debts": incomplete_debts,
+        "stale_debts": stale_debts,
+        "rail_stale": bool(freshness["is_stale"] or stale_debts),
+        "bank_errors": bank_errors,
+        "unmatched_bank_count": unmatched_bank_count,
+        "needs_catchup": needs_catchup,
     }
 
 

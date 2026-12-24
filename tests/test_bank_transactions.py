@@ -79,7 +79,9 @@ def test_confirm_obligation_match_rolls_forward_recurring_due_date(db, user_id):
 
     obligation = obligations_repo.get_obligation(db, user_id, obligation_id)
     assert obligation["is_paid"] == 0  # rolled forward to the next cycle, not left "paid"
-    assert obligation["due_date"] == "2026-08-01"
+    from datetime import date
+    from app.services.recurrence import next_after_settling
+    assert obligation["due_date"] == next_after_settling("2026-07-01", "monthly", date.today())
 
 
 def test_confirm_obligation_match_rejects_already_paid_obligation(db, user_id):

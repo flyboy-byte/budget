@@ -124,44 +124,12 @@
 
       <div class="card mt-0">
         <p class="form-title">Mark a bill paid</p>
-        {% if quick_bills %}
-        <div id="quick-bills-list">
-          {% for bill in quick_bills %}
-          <div class="flex-between mb-2" id="quick-bill-{{ bill.id }}">
-            <span>{{ bill.name }} — {{ bill.amount_cents | money }} due {{ bill.due_date | human_date }}</span>
-            <button
-              class="btn-link"
-              hx-post="/today/bill-paid/{{ bill.id }}"
-              hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
-              hx-target="#quick-bill-{{ bill.id }}"
-              hx-swap="outerHTML">Paid</button>
-          </div>
-          {% endfor %}
-        </div>
-        {% else %}
-        <p class="text-muted">Nothing unpaid right now.</p>
-        {% endif %}
+        {% include "partials/_quick_bills.html" %}
       </div>
 
       <div class="card mt-0">
         <p class="form-title">Mark income received</p>
-        {% if quick_income_events %}
-        <div id="quick-income-list">
-          {% for event in quick_income_events %}
-          <div class="flex-between mb-2" id="quick-income-{{ event.id }}">
-            <span>{{ event.source }} — {{ event.expected_amount_cents | money }} expected {{ event.expected_date | human_date }}</span>
-            <button
-              class="btn-link"
-              hx-post="/today/income-received/{{ event.id }}"
-              hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
-              hx-target="#quick-income-{{ event.id }}"
-              hx-swap="outerHTML">Received</button>
-          </div>
-          {% endfor %}
-        </div>
-        {% else %}
-        <p class="text-muted">Nothing expected right now.</p>
-        {% endif %}
+        {% include "partials/_quick_income.html" %}
       </div>
     </div>
   </div>

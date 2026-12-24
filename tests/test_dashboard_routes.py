@@ -31,6 +31,32 @@ def client(db, user_id, monkeypatch):
     app.dependency_overrides.clear()
 
 
+def test_dashboard_lists_overdue_bill_and_bank_error(client, db, user_id):
+    db.execute(
+        "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 50000)",
+        (user_id,),
+    )
+    db.execute(
+        """INSERT INTO obligations (user_id, name, category, amount_cents, due_date, is_recurring, recurrence_rule)
+           VALUES (?, 'Rent', 'housing', 90000, '2020-01-01', 1, 'monthly')""",
+        (user_id,),
+    )
+    db.execute(
+        """INSERT INTO bank_connections (user_id, label, access_url_encrypted, status, last_error)
+           VALUES (?, 'umb', X'00', 'error', 'timed out')""",
+        (user_id,),
+    )
+    db.commit()
+
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Needs you" in response.text
+    assert "Already settled" in response.text
+    assert "Bank sync for umb failed" in response.text
+    assert "timed out" in response.text
+    assert response.text.find("Safe to spend right now") < response.text.find("Needs you")
+
+
 def test_dashboard_shows_safe_to_spend_from_accounts_only(client, db, user_id):
     db.execute(
         "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 50000)",
@@ -176,6 +202,22 @@ def test_dashboard_negative_narrative_includes_next_paycheck(client, db, user_id
     response = client.get("/")
     assert "Verizon clears" in response.text
     assert "Paycheck lands" in response.text
+
+
+def test_dashboard_negative_narrative_does_not_say_a_past_due_item_clears(client, db, user_id):
+    db.execute(
+        "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 100)",
+        (user_id,),
+    )
+    db.execute(
+        "INSERT INTO obligations (user_id, name, category, amount_cents, due_date) VALUES (?, 'Verizon', 'utilities', 90000, '2020-01-05')",
+        (user_id,),
+    )
+    db.commit()
+    response = client.get("/")
+    assert "Verizon was due" in response.text
+    assert "still uncovered" in response.text
+    assert "Verizon clears" not in response.text
 
 
 def test_dashboard_negative_narrative_falls_back_when_nothing_crosses_with_a_date(client, db, user_id):
@@ -341,7 +383,7 @@ def test_dashboard_coarse_tracking_debt_exempt_from_stale_check(client, db, user
     assert ">Stale<" not in response.text
 
 
-def test_dashboard_non_coarse_old_debt_still_triggers_stale(client, db, user_id):
+def test_dashboard_old_debt_balance_does_not_stale_safe_to_spend(client, db, user_id):
     old = "2020-01-01T00:00:00.000000Z"
     db.execute(
         "INSERT INTO accounts (user_id, name, type, balance_cents) VALUES (?, 'Checking', 'checking', 50000)",
@@ -349,13 +391,18 @@ def test_dashboard_non_coarse_old_debt_still_triggers_stale(client, db, user_id)
     )
     db.execute(
         """INSERT INTO debts
-           (user_id, name, type, balance_cents, interest_status, minimum_payment_cents, updated_at, coarse_tracking)
-           VALUES (?, 'Daily Card', 'credit_card', 20000, 'accruing', 5000, ?, 0)""",
+           (user_id, name, type, balance_cents, interest_status, minimum_payment_cents, next_due_date, updated_at, coarse_tracking)
+           VALUES (?, 'Daily Card', 'credit_card', 20000, 'accruing', 5000, '2099-01-01', ?, 0)""",
         (user_id, old),
     )
     db.commit()
     response = client.get("/")
-    assert ">Stale<" in response.text
+    assert ">Stale<" not in response.text
+    assert "running on old balances" not in response.text
+    assert "Debt balances not updated lately" in response.text
+    assert "Daily Card" in response.text
+    assert 'class="dim-stale"' in response.text
+    assert "Safe-to-spend uses cash on hand" in response.text
 
 
 def test_dashboard_stale_row_has_inline_quick_update_form_that_clears_staleness(client, db, user_id):

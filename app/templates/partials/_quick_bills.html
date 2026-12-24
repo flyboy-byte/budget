@@ -1,0 +1,18 @@
+<div id="quick-bills-panel"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% if quick_bills %}
+  <div id="quick-bills-list">
+    {% for bill in quick_bills %}
+    <div class="flex-between mb-2" id="quick-bill-{{ bill.id }}">
+      <span>{{ bill.name }} — {{ bill.amount_cents | money }} due {{ bill.due_date | human_date }}{% if bill.due_date < today_iso %} · overdue{% endif %}</span>
+      <button
+        class="btn-link"
+        hx-post="/today/bill-paid/{{ bill.id }}"
+        hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
+        hx-swap="none">Paid</button>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-muted">Nothing unpaid right now.</p>
+  {% endif %}
+</div>

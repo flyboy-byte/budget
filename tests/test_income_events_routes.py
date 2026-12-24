@@ -130,7 +130,9 @@ def test_marking_recurring_income_received_rolls_forward(client, db, user_id):
 
     row = db.execute("SELECT * FROM income_events WHERE id = ?", (event_id,)).fetchone()
     assert row["is_received"] == 0
-    assert row["expected_date"] == "2026-07-29"
+    from datetime import date
+    from app.services.recurrence import next_after_settling
+    assert row["expected_date"] == next_after_settling("2026-07-15", "biweekly", date.today())
     assert row["received_date"] is not None
 
 

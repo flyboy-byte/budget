@@ -9,10 +9,16 @@ import binascii
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import NamedTuple
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 import httpx
 
-_TIMEOUT = 15.0
+# The bridge can hold GET /accounts for about 80 seconds, then answer 307 and
+# expect the client to ask again. A shorter timeout fails a sync that is still
+# running. SimpleFIN's own developer example follows redirects (`curl -L`).
+_TIMEOUT = 100.0
+_MAX_ACCOUNT_REDIRECTS = 6
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 
 # Outbound requests are only ever allowed to these exact hosts. claim_setup_token's URL
 # comes from base64-decoding user-submitted input — without this check it's a textbook
@@ -40,6 +46,27 @@ def _require_allowed_host(url: str) -> None:
     parsed = httpx.URL(url)
     if parsed.scheme != "https" or parsed.host not in _ALLOWED_HOSTS:
         raise SimpleFinError(f"Refusing to contact untrusted host: {parsed.host!r}")
+
+
+def _redirect_target(current_url: str, location: str, start_date: int | None) -> str:
+    """Resolve a bridge redirect and refuse anything off the allowlist.
+
+    Redirects are followed by hand, with follow_redirects left off, so a Location
+    header cannot send the Access URL's credentials to a host we did not already
+    agree to contact. A deep-scan start-date is kept if the redirect drops it.
+    """
+    target = urljoin(current_url, location)
+    _require_allowed_host(target)
+    if start_date is None:
+        return target
+    parsed = urlparse(target)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    if "start-date" in query:
+        return target
+    query["start-date"] = str(start_date)
+    target = urlunparse(parsed._replace(query=urlencode(query)))
+    _require_allowed_host(target)
+    return target
 
 
 def claim_setup_token(setup_token: str, *, transport: httpx.BaseTransport | None = None) -> str:
@@ -176,13 +203,10 @@ def fetch_accounts(
     just becomes None rather than skipping the whole account (unlike `balance`,
     it's never the only balance signal available).
 
-    `timeout` overrides the default 15s (used as-is by the interactive UI sync route,
-    which is a blocking HTTP request a user is waiting on). The unattended cron sync
-    passes a longer value plus its own retry — confirmed 2026-08-26 against real
-    production logs that one connection's SimpleFIN bridge regularly took longer than
-    15s specifically at the cron's 6am run time, silently leaving that day's balances
-    (and the digest email built from them) stale until a manual UI resync happened to
-    land when SimpleFIN responded faster.
+    `timeout` overrides the default 100s. The bridge may hold the request for about
+    80 seconds and then return a redirect to the same accounts URL; the follow-up
+    attaches to the job already started. Redirects are followed only onto the
+    allowlisted SimpleFIN hosts.
 
     `start_date` is a unix timestamp passed through as SimpleFIN's own `start-date`
     query param, asking the bridge for transaction history reaching further back
@@ -195,11 +219,23 @@ def fetch_accounts(
     auth = httpx.BasicAuth(url.username, url.password) if url.username else None
     params = {"start-date": str(start_date)} if start_date is not None else None
 
-    with httpx.Client(transport=transport, timeout=timeout or _TIMEOUT) as client:
-        try:
-            response = client.get(f"{access_url.rstrip('/')}/accounts", auth=auth, params=params)
-        except httpx.HTTPError as exc:
-            raise SimpleFinError(f"Could not reach SimpleFIN: {exc}") from exc
+    request_url = f"{access_url.rstrip('/')}/accounts"
+    with httpx.Client(transport=transport, timeout=timeout or _TIMEOUT, follow_redirects=False) as client:
+        response = None
+        for hop in range(_MAX_ACCOUNT_REDIRECTS + 1):
+            try:
+                response = client.get(request_url, auth=auth, params=params)
+            except httpx.HTTPError as exc:
+                raise SimpleFinError(f"Could not reach SimpleFIN: {exc}") from exc
+            if response.status_code not in _REDIRECT_STATUSES:
+                break
+            location = response.headers.get("location")
+            if not location or hop == _MAX_ACCOUNT_REDIRECTS:
+                raise SimpleFinError(f"Fetching accounts failed ({response.status_code})")
+            request_url = _redirect_target(str(response.url), location, start_date)
+            params = None
+        else:
+            raise SimpleFinError("Fetching accounts failed (too many redirects)")
 
     if response.status_code == 403:
         raise SimpleFinRevoked("Access URL was rejected (403) — connection may be revoked")

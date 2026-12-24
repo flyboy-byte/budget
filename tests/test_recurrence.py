@@ -1,6 +1,8 @@
 import pytest
 
-from app.services.recurrence import advance_date
+from datetime import date
+
+from app.services.recurrence import advance_date, next_after_settling
 
 
 def test_weekly():
@@ -40,3 +42,13 @@ def test_yearly_clamps_leap_day():
 def test_unknown_rule_raises():
     with pytest.raises(ValueError):
         advance_date("2026-07-15", "daily")
+
+
+def test_settling_a_current_bill_advances_one_cycle():
+    assert next_after_settling("2026-12-26", "monthly", date(2026, 12, 24)) == "2027-01-26"
+    assert next_after_settling("2026-12-24", "monthly", date(2026, 12, 24)) == "2027-01-24"
+
+
+def test_settling_an_overdue_bill_skips_missed_cycles():
+    assert next_after_settling("2026-09-26", "monthly", date(2026, 12, 24)) == "2026-12-26"
+    assert next_after_settling("2026-09-26", "monthly", date(2026, 12, 26)) == "2027-01-26"

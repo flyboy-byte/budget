@@ -11,12 +11,16 @@ import httpx
 
 from app import config
 from app.money import format_cents
+from app.repositories import accounts as accounts_repo
 from app.repositories import bank_sync as bank_sync_repo
+from app.repositories import debts as debts_repo
+from app.repositories import income_events as income_repo
+from app.repositories import obligations as obligations_repo
 from app.repositories import settings as settings_repo
 from app.repositories import snapshots as snapshots_repo
 from app.repositories import transactions as transactions_repo
 from app.services import calc, narrative
-from app.services.dates import human_date
+from app.services.dates import human_date, parse_db_timestamp
 
 _TIMEOUT = httpx.Timeout(10.0)
 
@@ -58,6 +62,60 @@ def _activity_summary(conn: sqlite3.Connection, user_id: int, today: date) -> li
     return lines
 
 
+def _catchup_lines(conn: sqlite3.Connection, user_id: int, today: date) -> list[str]:
+    """What has to be true before the standing number is worth reading."""
+    lines = []
+    saved = settings_repo.get_all(conn, user_id)
+    threshold_days = int(
+        saved.get("stale_balance_threshold_days", calc.DEFAULT_SETTINGS["stale_balance_threshold_days"])
+    )
+    stale_accounts = []
+    for row in accounts_repo.list_accounts(conn, user_id):
+        updated = parse_db_timestamp(row["updated_at"])
+        if updated is None or (today - updated.date()).days > threshold_days:
+            stale_accounts.append(row["name"])
+    if stale_accounts:
+        lines.append(
+            "Cash balances are stale (" + ", ".join(stale_accounts) + "). The safe-to-spend figure is running on old numbers."
+        )
+    stale_debts = []
+    for row in debts_repo.list_debts(conn, user_id):
+        if row["coarse_tracking"]:
+            continue
+        updated = parse_db_timestamp(row["updated_at"])
+        if updated is None or (today - updated.date()).days > threshold_days:
+            stale_debts.append(row["name"])
+    if stale_debts:
+        lines.append(
+            "Debt balances haven't been updated (" + ", ".join(stale_debts) + "). Total debt may be old; safe-to-spend uses cash on hand."
+        )
+
+    for connection in bank_sync_repo.list_connections(conn, user_id):
+        if connection["status"] == "error":
+            detail = f": {connection['last_error']}" if connection["last_error"] else ""
+            lines.append(f"Bank sync for {connection['label']} failed{detail}.")
+
+    today_iso = today.isoformat()
+    overdue_bills = [
+        row["name"] for row in obligations_repo.list_obligations(conn, user_id) if row["due_date"] < today_iso
+    ]
+    if overdue_bills:
+        lines.append("Overdue bills still open: " + ", ".join(overdue_bills) + ".")
+    overdue_income = [
+        row["source"] for row in income_repo.list_income_events(conn, user_id) if row["expected_date"] < today_iso
+    ]
+    if overdue_income:
+        lines.append("Income still marked upcoming: " + ", ".join(overdue_income) + ".")
+    overdue_debts = [
+        row["name"]
+        for row in debts_repo.list_debts(conn, user_id)
+        if row["next_due_date"] and row["next_due_date"] < today_iso
+    ]
+    if overdue_debts:
+        lines.append("Debt due dates in the past: " + ", ".join(overdue_debts) + ".")
+    return lines
+
+
 def _body(conn: sqlite3.Connection, user_id: int, today: date) -> str:
     window_end = calc.reserved_window_end(conn, user_id, today)
     safe_to_spend_cents = calc.safe_to_spend(conn, user_id, today)
@@ -67,7 +125,13 @@ def _body(conn: sqlite3.Connection, user_id: int, today: date) -> str:
     next_due = calc.next_due_payment(conn, user_id)
     change = narrative.build_change_narrative(conn, user_id, today)
 
-    lines = ["WHAT HAPPENED"]
+    lines = []
+    catchup = _catchup_lines(conn, user_id, today)
+    if catchup:
+        lines.append("NEEDS YOU")
+        lines.extend(catchup)
+        lines.append("")
+    lines.append("WHAT HAPPENED")
     if change:
         lines.append(change)
     lines.extend(_activity_summary(conn, user_id, today))
@@ -101,6 +165,8 @@ def _subject(conn: sqlite3.Connection, user_id: int, today: date) -> str:
     """Puts the movement in the subject line so the mornings where something
     actually changed are distinguishable from the mailbox list, without opening."""
     safe_to_spend_cents = calc.safe_to_spend(conn, user_id, today)
+    if _catchup_lines(conn, user_id, today):
+        return f"Budget: needs a catch-up — {format_cents(safe_to_spend_cents)} safe to spend"
     yesterday = (today - timedelta(days=1)).isoformat()
     prior = snapshots_repo.get_snapshot_by_date(conn, user_id, yesterday)
 

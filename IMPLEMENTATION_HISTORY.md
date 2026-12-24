@@ -508,3 +508,37 @@ verification: a `hidden` attribute was being silently overridden by a CSS class
 also setting `display` on the same element — an author-stylesheet rule beats the
 browser's `[hidden]` default on a specificity tie regardless of which one a reader
 would expect to "win."
+
+## Catch-up after time away (2026-12-24)
+
+A live look at production found the service healthy and the model abandoned: last
+session 2026-11-28, safe-to-spend unchanged since 2026-11-08, SimpleFIN timing out
+since 2026-12-22, and the three known bills plus several debt due dates months
+overdue. Marking a recurring bill paid advanced it only one cycle, so a September
+due date stayed overdue after the tap.
+
+Today shows a **Needs you** card under the hero when any of that is true, so the
+number stays first. **Paid now** still moves cash; **Already settled** only
+brings the schedule current. The same split exists for income. The bill and
+income lists under Update today refresh with that tap; before that they kept
+showing the old overdue date until a reload. A past debt due date can be reset
+from the card, and a debt with no minimum can have its minimum and due date set
+there. The daily digest leads with the same catch-up list and says so in the
+subject.
+
+SimpleFIN was not a lapsed subscription. The `umb` connection is still linked,
+and the nightly job is still running. Production logs show the bridge answering
+`Fetching accounts failed (307)` on some mornings and `The read operation timed
+out` on others, including 2026-12-22 through 2026-12-24. The bridge holds
+`GET /accounts` and then redirects the client to ask again; this client treated
+that 307 as a failure, and its 45s cron timeout gave up while the bridge was
+still holding the request. The client now waits up to 100s and follows a
+redirect only onto the existing SimpleFIN host allowlist. Not deployed in this
+pass.
+
+The headline had been marked stale for 103 days on the production copy because
+two debt balances had not been touched since September, even though checking and
+savings had synced on 2026-12-21. Debt balances do not feed safe-to-spend, so
+the Stale badge now follows account balances only. Old debt balances still show
+up on Needs you and dim the rail. `calc.py` was not changed. Not deployed in
+this pass.
